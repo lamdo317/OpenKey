@@ -28,7 +28,6 @@ public:
 	static void setRegBinary(LPCTSTR key, const BYTE* pData, const int& size);
 	static BYTE* getRegBinary(LPCTSTR key, DWORD& outSize);
 
-	static void registerRunOnStartup(const int& val);
 
 	static LPTSTR getExecutePath();
 
@@ -45,6 +44,5 @@ public:
 	static DWORD getVersionNumber();
 	static wstring getVersionString();
 
-	static wstring getContentOfUrl(LPCTSTR url);
 };
 

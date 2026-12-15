@@ -12,6 +12,7 @@
 #include <iostream>
 #include <memory.h>
 #include <fstream>
+#include <stdexcept>
 
 using namespace std;
 
@@ -79,21 +80,23 @@ static void convert(const string& str, vector<Uint32>& outData) {
  */
 void initMacroMap(const Byte* pData, const int& size) {
     macroMap.clear();
+    if (!pData || size < 2) return;
     Uint16 macroCount = 0;
-    Uint32 cursor = 0;
-    if (size >= 2) {
-        memcpy(&macroCount, pData + cursor, 2);
-        cursor+=2;
-    }
+    memcpy(&macroCount, pData, 2);
+    int cursor = 2;
     Uint8 macroTextSize;
     Uint16 macroContentSize;
     for (int i = 0; i < macroCount; i++) {
+        if (cursor >= size) return;
         macroTextSize = pData[cursor++];
+        if (macroTextSize > size - cursor) return;
         string macroText((char*)pData + cursor, macroTextSize);
         cursor += macroTextSize;
         
+        if (size - cursor < 2) return;
         memcpy(&macroContentSize, pData + cursor, 2);
         cursor+=2;
+        if (macroContentSize > size - cursor) return;
         string macroContent((char*)pData + cursor, macroContentSize);
         cursor += macroContentSize;
         
@@ -102,8 +105,12 @@ void initMacroMap(const Byte* pData, const int& size) {
         data.macroContent = macroContent;
         
         vector<Uint32> key;
-        convert(macroText, key);
-        convert(macroContent, data.macroContentCode);
+        try {
+            convert(macroText, key);
+            convert(macroContent, data.macroContentCode);
+        } catch (const std::range_error&) {
+            continue; // Ignore malformed UTF-8 in saved macros.
+        }
         
         macroMap[key] = data;
     }
@@ -214,9 +221,12 @@ void getAllMacro(vector<vector<Uint32>>& keys, vector<string>& macroTexts, vecto
 }
 
 bool addMacro(const string& macroText, const string& macroContent) {
+    // The saved format uses one byte for the shortcut length and two for its expansion.
+    if (macroText.size() > 255 || macroContent.size() > 65535) return false;
     vector<Uint32> key;
     convert(macroText, key);
     if (macroMap.find(key) == macroMap.end()) { //add new macro
+        if (macroMap.size() >= 65535) return false;
         MacroData data;
         data.macroText = macroText;
         data.macroContent = macroContent;

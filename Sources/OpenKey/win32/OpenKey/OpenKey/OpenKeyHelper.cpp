@@ -13,18 +13,15 @@ redistribute your new version, it MUST be open source.
 -----------------------------------------------------------*/
 #include "OpenKeyHelper.h"
 #include <stdarg.h>
-#include <Urlmon.h>
 #include <fstream>
 #include <sstream>
 
 #pragma comment(lib, "version.lib")
-#pragma comment(lib, "Urlmon.lib")
 
 static BYTE* _regData = 0;
 
 static LPCTSTR sk = TEXT("SOFTWARE\\TuyenMai\\OpenKey");
 static HKEY hKey;
-static LPCTSTR _runOnStartupKeyPath = _T("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
 static TCHAR _executePath[MAX_PATH];
 static bool _hasGetPath = false;
 
@@ -43,7 +40,7 @@ int CF_OPENKEY = RegisterClipboardFormat(_T("OpenKey Format"));
 void OpenKeyHelper::openKey() {
 	LONG nError = RegOpenKeyEx(HKEY_CURRENT_USER, sk, NULL, KEY_ALL_ACCESS, &hKey);
 	if (nError == ERROR_FILE_NOT_FOUND) 	{
-		nError = RegCreateKeyEx(HKEY_CURRENT_USER, sk, NULL, NULL, REG_OPTION_NON_VOLATILE, KEY_CREATE_SUB_KEY, NULL, &hKey, NULL);
+		nError = RegCreateKeyEx(HKEY_CURRENT_USER, sk, NULL, NULL, REG_OPTION_NON_VOLATILE, KEY_QUERY_VALUE | KEY_SET_VALUE, NULL, &hKey, NULL);
 	}
 	if (nError) {
 		LOG(L"result %d\n", nError);
@@ -89,27 +86,6 @@ BYTE * OpenKeyHelper::getRegBinary(LPCTSTR key, DWORD& outSize) {
 	outSize = size;
 	RegCloseKey(hKey);
 	return _regData;
-}
-
-void OpenKeyHelper::registerRunOnStartup(const int& val) {
-	if (val) {
-		if (vRunAsAdmin) {
-			string path = wideStringToUtf8(getFullPath());
-			char buff[MAX_PATH];
-			sprintf_s(buff, "schtasks /create /sc onlogon /tn OpenKey /rl highest /tr \"%s\" /f", path.c_str());
-			WinExec(buff, SW_HIDE);
-		} else {
-			RegOpenKeyEx(HKEY_CURRENT_USER, _runOnStartupKeyPath, NULL, KEY_ALL_ACCESS, &hKey);
-			wstring path = getFullPath();
-			RegSetValueEx(hKey, _T("OpenKey"), 0, REG_SZ, (byte*)path.c_str(), ((DWORD)path.size() + 1) * sizeof(TCHAR));
-			RegCloseKey(hKey);
-		}
-	} else {
-		RegOpenKeyEx(HKEY_CURRENT_USER, _runOnStartupKeyPath, NULL, KEY_ALL_ACCESS, &hKey);
-		RegDeleteValue(hKey, _T("OpenKey"));
-		RegCloseKey(hKey);
-		WinExec("schtasks /delete  /tn OpenKey /f", SW_HIDE);
-	}
 }
 
 LPTSTR OpenKeyHelper::getExecutePath() {
@@ -303,27 +279,4 @@ wstring OpenKeyHelper::getVersionString() {
 	if (GetModuleFileName(NULL, szFilename, MAX_PATH) == 0) { 
 		return _T("");
 	}
-}
-
-wstring OpenKeyHelper::getContentOfUrl(LPCTSTR url){
-	WCHAR path[MAX_PATH];
-	GetTempPath2(MAX_PATH, path);
-	wsprintf(path, TEXT("%s\\_OpenKey.tempf"), path);
-	HRESULT res = URLDownloadToFile(NULL, url, path, 0, NULL);
-	
-	if (res == S_OK) {
-		std::wifstream t(path);
-		std::wstringstream buffer;
-		buffer << t.rdbuf();
-		t.close();
-		DeleteFile(path);
-		return buffer.str();
-	} else if (res == E_OUTOFMEMORY) {
-		
-	} else if (res == INET_E_DOWNLOAD_FAILURE) {
-		
-	} else {
-		
-	}
-	return L"";
 }

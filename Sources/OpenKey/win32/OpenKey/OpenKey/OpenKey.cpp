@@ -36,7 +36,6 @@ static vector<string> _chromiumBrowser = {
 extern int vSendKeyStepByStep;
 extern int vUseGrayIcon;
 extern int vShowOnStartUp;
-extern int vRunWithWindows;
 
 static HHOOK hKeyboardHook;
 static HHOOK hMouseHook;
@@ -79,9 +78,11 @@ void OpenKeyFree() {
 
 void OpenKeyInit() {
 	APP_GET_DATA(vLanguage, 1);
+	vLanguage &= 1;
 	APP_GET_DATA(vInputType, 0);
 	vFreeMark = 0;
 	APP_GET_DATA(vCodeTable, 0);
+	if (vCodeTable < 0 || vCodeTable > 4) vCodeTable = 0;
 	APP_GET_DATA(vCheckSpelling, 1);
 	APP_GET_DATA(vUseModernOrthography, 0);
 	APP_GET_DATA(vQuickTelex, 0);
@@ -94,8 +95,6 @@ void OpenKeyInit() {
 	APP_GET_DATA(vSendKeyStepByStep, 1);
 	APP_GET_DATA(vUseGrayIcon, 0);
 	APP_GET_DATA(vShowOnStartUp, 1);
-	APP_GET_DATA(vRunWithWindows, 1);
-	OpenKeyHelper::registerRunOnStartup(vRunWithWindows);
 	APP_GET_DATA(vUseSmartSwitchKey, 1);
 	APP_GET_DATA(vUpperCaseFirstChar, 0);
 	APP_GET_DATA(vAllowConsonantZFWJ, 0);
@@ -103,9 +102,7 @@ void OpenKeyInit() {
 	APP_GET_DATA(vQuickStartConsonant, 0);
 	APP_GET_DATA(vQuickEndConsonant, 0);
 	APP_GET_DATA(vSupportMetroApp, 0);
-	APP_GET_DATA(vRunAsAdmin, 0);
 	APP_GET_DATA(vCreateDesktopShortcut, 0);
-	APP_GET_DATA(vCheckNewVersion, 0);
 	APP_GET_DATA(vRememberCode, 1);
 	APP_GET_DATA(vOtherLanguage, 1);
 	APP_GET_DATA(vTempOffOpenKey, 0);
@@ -681,7 +678,7 @@ VOID CALLBACK winEventProcCallback(HWINEVENTHOOK hWinEventHook, DWORD dwEvent, H
 		vTempOffEngine(false);
 		if (vUseSmartSwitchKey && (_languageTemp & 0x01) != vLanguage) {
 			if (_languageTemp != -1) {
-				vLanguage = _languageTemp;
+				vLanguage = _languageTemp & 1;
 				AppDelegate::getInstance()->onInputMethodChangedFromHotKey();
 			} else {
 				saveSmartSwitchKeyData();
@@ -689,7 +686,7 @@ VOID CALLBACK winEventProcCallback(HWINEVENTHOOK hWinEventHook, DWORD dwEvent, H
 		}
 		startNewSession();
 		if (vRememberCode && (_languageTemp >> 1) != vCodeTable) { //for remember table code feature
-			if (_languageTemp != -1) {
+			if (_languageTemp >= 0 && (_languageTemp >> 1) <= 4) {
 				AppDelegate::getInstance()->onTableCode(_languageTemp >> 1);
 			} else {
 				saveSmartSwitchKeyData();
