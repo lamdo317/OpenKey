@@ -36,8 +36,7 @@ public:
 
 	static wstring getFullPath();
 
-	static wstring getClipboardText(const int& type);
-	static void setClipboardText(LPCTSTR data, const int& len, const int& type);
+	static bool setClipboardText(const wstring& text);
 
 	static bool quickConvert();
 

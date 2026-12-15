@@ -12,7 +12,10 @@ You can fork, modify, improve this program. If you
 redistribute your new version, it MUST be open source.
 -----------------------------------------------------------*/
 #include "OpenKeyHelper.h"
+#include <algorithm>
+#include <memory>
 #include <stdarg.h>
+#include <stdexcept>
 #include <fstream>
 #include <sstream>
 
@@ -139,97 +142,162 @@ wstring OpenKeyHelper::getFullPath() {
 	return rs;
 }
 
-wstring OpenKeyHelper::getClipboardText(const int& type) {
-	// Try opening the clipboard
-	if (!OpenClipboard(nullptr)) {
-		return _T("");
+namespace {
+
+class Clipboard {
+public:
+	explicit Clipboard(HWND window) : isOpen(window != nullptr && OpenClipboard(window)) {}
+	~Clipboard() {
+		if (isOpen)
+			CloseClipboard();
 	}
+	explicit operator bool() const { return isOpen; }
 
-	// Get handle of clipboard object for ANSI text
-	HANDLE hData = GetClipboardData(type);
-	if (hData == nullptr) {
-		return _T("");
-	}
+	Clipboard(const Clipboard&) = delete;
+	Clipboard& operator=(const Clipboard&) = delete;
 
-	// Lock the handle to get the actual text pointer
-	wchar_t * pszText = static_cast<wchar_t*>(GlobalLock(hData));
-	if (pszText == nullptr) {
-		return _T("");
-	}
+private:
+	const bool isOpen;
+};
 
-	// Save text in a string class instance
-	wstring text(pszText);
-	
-	// Release the lock
-	GlobalUnlock(hData);
+struct FreeClipboardMemory {
+	using pointer = HGLOBAL;
 
-	// Release the clipboard
-	CloseClipboard();
-	
-	return text;
+	void operator()(HGLOBAL memory) const { GlobalFree(memory); }
+};
+
+using ClipboardMemory = unique_ptr<void, FreeClipboardMemory>;
+
+template <typename Char>
+ClipboardMemory makeClipboardText(const basic_string<Char>& text) {
+	const size_t bytes = (text.size() + 1) * sizeof(Char);
+	ClipboardMemory memory(GlobalAlloc(GMEM_MOVEABLE, bytes));
+	void* output = memory ? GlobalLock(memory.get()) : nullptr;
+	if (!output)
+		return {};
+
+	memcpy(output, text.c_str(), bytes);
+	GlobalUnlock(memory.get());
+	return memory;
 }
 
-void OpenKeyHelper::setClipboardText(LPCTSTR data, const int & len, const int& type) {
-	HGLOBAL hMem = GlobalAlloc(GMEM_MOVEABLE, len * sizeof(WCHAR));
-	memcpy(GlobalLock(hMem), data, len * sizeof(WCHAR));
-	GlobalUnlock(hMem);
-	OpenClipboard(0);
-	EmptyClipboard();
-	SetClipboardData(type, hMem);
-	CloseClipboard();
+template <typename Char>
+bool readClipboardText(UINT format, basic_string<Char>& text) {
+	const HGLOBAL memory = GetClipboardData(format);
+	if (!memory)
+		return false;
+
+	const size_t count = GlobalSize(memory) / sizeof(Char);
+	const auto unlock = [memory](const Char*) { GlobalUnlock(memory); };
+	const unique_ptr<const Char, decltype(unlock)> data(static_cast<const Char*>(GlobalLock(memory)), unlock);
+	if (!data || count == 0)
+		return false;
+
+	const Char* end = data.get() + count;
+	const Char* terminator = std::find(data.get(), end, Char{});
+	if (terminator == end)
+		return false;
+
+	text.assign(data.get(), terminator);
+	return true;
+}
+
+bool publishClipboardText(UINT format, ClipboardMemory& text) {
+	if (!text)
+		return true;
+	if (!SetClipboardData(format, text.get()))
+		return false;
+
+	text.release();
+	return true;
+}
+
+}
+
+bool OpenKeyHelper::setClipboardText(const wstring& text) {
+	auto memory = makeClipboardText(text);
+	if (!memory)
+		return false;
+
+	const Clipboard clipboard(SystemTrayHelper::getWindow());
+	if (!clipboard)
+		return false;
+
+	ClipboardMemory savedUnicode, savedHtml;
+	if (IsClipboardFormatAvailable(CF_UNICODETEXT)) {
+		wstring original;
+		if (!readClipboardText(CF_UNICODETEXT, original) || !(savedUnicode = makeClipboardText(original)))
+			return false;
+	}
+	if (CF_HTML != 0 && IsClipboardFormatAvailable(CF_HTML)) {
+		string original;
+		if (!readClipboardText(CF_HTML, original) || !(savedHtml = makeClipboardText(original)))
+			return false;
+	}
+	if (!EmptyClipboard())
+		return false;
+	if (publishClipboardText(CF_UNICODETEXT, memory))
+		return true;
+
+	publishClipboardText(CF_UNICODETEXT, savedUnicode);
+	publishClipboardText(CF_HTML, savedHtml);
+	return false;
 }
 
 bool OpenKeyHelper::quickConvert() {
-	//read data from clipboard
-	//support Unicode raw string, Rich Text Format and HTML
+	if (convertToolFromCode > 4 || convertToolToCode > 4)
+		return false;
 
-	if (!OpenClipboard(nullptr)) {
+	const HWND window = SystemTrayHelper::getWindow();
+	string originalHtml;
+	wstring originalUnicode;
+	bool hasHtml;
+	bool hasUnicode;
+	DWORD sequence;
+	{
+		const Clipboard clipboard(window);
+		if (!clipboard)
+			return false;
+
+		hasHtml = CF_HTML != 0 && IsClipboardFormatAvailable(CF_HTML);
+		hasUnicode = IsClipboardFormatAvailable(CF_UNICODETEXT);
+		if ((!hasHtml && !hasUnicode) ||
+			(hasHtml && !readClipboardText(CF_HTML, originalHtml)) ||
+			(hasUnicode && !readClipboardText(CF_UNICODETEXT, originalUnicode)))
+			return false;
+
+		sequence = GetClipboardSequenceNumber();
+	}
+
+	ClipboardMemory html, unicode, savedHtml, savedUnicode;
+	try {
+		if (hasHtml) {
+			html = makeClipboardText(convertUtil(originalHtml));
+			savedHtml = makeClipboardText(originalHtml);
+		}
+		if (hasUnicode) {
+			unicode = makeClipboardText(utf8ToWideString(convertUtil(wideStringToUtf8(originalUnicode))));
+			savedUnicode = makeClipboardText(originalUnicode);
+		}
+	} catch (const std::range_error&) {
 		return false;
 	}
+	if ((hasHtml && (!html || !savedHtml)) || (hasUnicode && (!unicode || !savedUnicode)))
+		return false;
 
-	string dataHTML, dataRTF;
-	wstring dataUnicode;
+	const Clipboard clipboard(window);
+	if (!clipboard || sequence != GetClipboardSequenceNumber() || !EmptyClipboard())
+		return false;
 
-	char* pHTML = 0, pRTF = 0;
-	wchar_t* pUnicode = 0;
+	if (publishClipboardText(CF_UNICODETEXT, unicode) && publishClipboardText(CF_HTML, html))
+		return true;
 
-	//HTML
-	HANDLE hData = GetClipboardData(CF_HTML);
-	if (hData) {
-		pHTML = static_cast<char*>(GlobalLock(hData));
-		GlobalUnlock(hData);
+	// Restore the source text formats if Windows rejects a replacement.
+	if (EmptyClipboard()) {
+		publishClipboardText(CF_UNICODETEXT, savedUnicode);
+		publishClipboardText(CF_HTML, savedHtml);
 	}
-	if (pHTML) {
-		dataHTML = pHTML;
-		dataHTML = convertUtil(dataHTML);
-	}
-
-	//UNICODE
-	hData = GetClipboardData(CF_UNICODETEXT);
-	if (hData) {
-		pUnicode = static_cast<wchar_t*>(GlobalLock(hData));
-		GlobalUnlock(hData);
-	}
-	if (pUnicode) {
-		dataUnicode = pUnicode;
-		dataUnicode = utf8ToWideString(convertUtil(wideStringToUtf8(dataUnicode)));
-	}
-
-	OpenClipboard(0);
-	EmptyClipboard();
-
-	HGLOBAL hMem = GlobalAlloc(GMEM_MOVEABLE, (int)(dataHTML.size() + 1) * sizeof(char));
-	memcpy(GlobalLock(hMem), dataHTML.c_str(), (int)(dataHTML.size() + 1) * sizeof(char));
-	GlobalUnlock(hMem);
-	SetClipboardData(CF_HTML, hMem);
-
-	hMem = GlobalAlloc(GMEM_MOVEABLE, (int)(dataUnicode.size() + 1) * sizeof(wchar_t));
-	memcpy(GlobalLock(hMem), dataUnicode.c_str(), (int)(dataUnicode.size() + 1) * sizeof(wchar_t));
-	GlobalUnlock(hMem);
-	SetClipboardData(CF_UNICODETEXT, hMem);
-
-	CloseClipboard();
-	return true;
+	return false;
 }
 
 DWORD OpenKeyHelper::getVersionNumber() {

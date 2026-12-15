@@ -2,9 +2,9 @@ name: MSBuild
 
 on:
   push:
-    branches: [ "master" ]
+    branches: [ "master", "personal" ]
   pull_request:
-    branches: [ "master" ]
+    branches: [ "master", "personal" ]
 
 env:
   # Path to the solution file relative to the root of the project.
@@ -33,6 +33,12 @@ jobs:
 
     - name: Build x64
       run: msbuild -m -target:Rebuild -p:Configuration=Release -p:Platform=x64 ${{env.SOLUTION_FILE_PATH}}
+
+    - name: Run clipboard regression checks
+      run: |
+        msbuild "${{env.SOLUTION_FILE_PATH}}\Tests\ClipboardRegression.vcxproj" -m -p:Configuration=Release -p:Platform=x64
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        & "${{env.SOLUTION_FILE_PATH}}\Local\ClipboardRegression\x64\Release\ClipboardRegression.exe"
 
     - name: Upload a Build Artifact
       id: upload

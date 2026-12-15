@@ -23,6 +23,7 @@ private:
 	static void _createSystemTrayIcon(const HINSTANCE& hIns);
 public:
 	static void createSystemTrayIcon(const HINSTANCE& hIns);
+	static HWND getWindow();
 	static void updateData();
 	static void removeSystemTray();
 };

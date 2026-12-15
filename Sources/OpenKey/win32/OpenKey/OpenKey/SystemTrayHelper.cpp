@@ -361,6 +361,10 @@ void SystemTrayHelper::createSystemTrayIcon(const HINSTANCE& hIns) {
 	_createSystemTrayIcon(hIns);
 }
 
+HWND SystemTrayHelper::getWindow() {
+	return nid.hWnd;
+}
+
 void SystemTrayHelper::removeSystemTray() {
 	Shell_NotifyIcon(NIM_DELETE, &nid);
 }
