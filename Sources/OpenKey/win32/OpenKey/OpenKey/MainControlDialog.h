@@ -21,7 +21,7 @@ private:
 	HWND comboBoxTableCode;
 	HWND checkCtrl, checkAlt, checkWin, checkShift, textSwitchKey, checkBeep;
 	HWND checkVietnamese, checkEnglish;
-	HWND checkModernOrthorgraphy, checkFixRecommendBrowser, checkShowOnStartup,
+	HWND checkModernOrthorgraphy, checkFixRecommendBrowser, checkShowOnStartup, checkRunWithWindows,
 		checkSpelling, checkRestoreIfWrongSpelling, checkUseClipboard, checkModernIcon,
 		checkAllowZWJF, checkTempOffSpelling, checkQuickStartConsonant, checkQuickEndConsonant;
 	HWND checkSmartSwitchKey, checkCapsFirstChar, checkQuickTelex, checkUseMacro, checkUseMacroInEnglish;

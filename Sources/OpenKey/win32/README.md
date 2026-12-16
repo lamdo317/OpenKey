@@ -48,7 +48,8 @@ Mặc định, OpenKey cho phép gõ với chế độ bỏ dấu tự do, khôn
 ## Cài đặt
 - Vào [đây](https://github.com/tuyenvm/OpenKey/releases/latest) tải file `.zip` phiên bản mới nhất về máy, giải nén vào nơi bất kỳ.
 - Nhấp đúp vô `OpenKey.exe` để chạy chương trình.
-- Nếu cần gõ tiếng Việt trong một ứng dụng đang chạy với quyền quản trị, hãy thoát OpenKey từ biểu tượng ở khay hệ thống, rồi nhấp chuột phải vào file OpenKey và chọn **Run as administrator**.
+- Để OpenKey tự chạy khi bạn đăng nhập Windows, mở bảng điều khiển, chọn tab **Hệ thống** và bật **Khởi động cùng Windows**. Bỏ chọn **Bật bảng này khi khởi động** nếu bạn chỉ muốn thấy biểu tượng ở khay hệ thống.
+- Nếu cần gõ tiếng Việt trong một ứng dụng đang chạy với quyền quản trị, chọn **Hệ thống** → **Khởi động lại với quyền quản trị** và xác nhận yêu cầu của Windows. Quyền quản trị chỉ áp dụng cho lần chạy đó.
 - Xong rồi một biểu tượng chữ `V` sẽ hiện trên system tray, đúp click vô đó để mở bảng điều khiển, cấu hình những thứ bạn cần.
 - Xong.
 ## Một số hình ảnh khác

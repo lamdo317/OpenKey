@@ -12,8 +12,10 @@ You can fork, modify, improve this program. If you
 redistribute your new version, it MUST be open source.
 -----------------------------------------------------------*/
 #include "AppDelegate.h"
+#include <cerrno>
 
 static AppDelegate* _instance;
+static constexpr wchar_t restartAfterArgument[] = L"--restart-after=";
 
 //see document in Engine.h
 int vLanguage = 1;
@@ -64,8 +66,40 @@ AppDelegate * AppDelegate::getInstance() {
 	return _instance;
 }
 
-int AppDelegate::run(HINSTANCE hInstance) {
+static DWORD getRestartProcessId(const wchar_t* commandLine) {
+	const size_t prefixLength = _countof(restartAfterArgument) - 1;
+	if (wcsncmp(commandLine, restartAfterArgument, prefixLength) != 0)
+		return 0;
+
+	const wchar_t* number = commandLine + prefixLength;
+	if (*number < L'0' || *number > L'9')
+		return 0;
+
+	wchar_t* end = nullptr;
+	errno = 0;
+	const DWORD processId = wcstoul(number, &end, 10);
+	return errno == 0 && *end == L'\0' ? processId : 0;
+}
+
+static bool waitForPreviousInstance(DWORD processId) {
+	const HANDLE previous = OpenProcess(SYNCHRONIZE, FALSE, processId);
+	if (!previous)
+		return GetLastError() == ERROR_INVALID_PARAMETER; // The previous process already exited.
+
+	const DWORD result = WaitForSingleObject(previous, 10000);
+	CloseHandle(previous);
+	return result == WAIT_OBJECT_0;
+}
+
+int AppDelegate::run(HINSTANCE hInstance, const wchar_t* commandLine) {
 	this->hInstance = hInstance;
+
+	const DWORD restartProcessId = getRestartProcessId(commandLine);
+	// Wait before the single-instance check so the tray window from the old process is gone.
+	if (restartProcessId != 0 && !waitForPreviousInstance(restartProcessId)) {
+		MessageBox(nullptr, L"Không thể chờ phiên bản OpenKey trước thoát.", L"OpenKey", MB_OK | MB_ICONERROR);
+		return 1;
+	}
 
 	//check app has already run or not
 	HWND previousInstance = FindWindow(APP_CLASS, NULL);
@@ -84,7 +118,7 @@ int AppDelegate::run(HINSTANCE hInstance) {
 	SystemTrayHelper::updateData();
 
 	//create main control
-	if (vShowOnStartUp)
+	if (vShowOnStartUp || restartProcessId != 0)
 		createMainDialog();
 	MessageBeep(MB_OK);
 
@@ -264,6 +298,32 @@ void AppDelegate::onOpenKeyAbout() {
 	} else {
 		aboutDialog->bringOnTop();
 	}
+}
+
+void AppDelegate::onRestartAsAdministrator(HWND owner) {
+	if (OpenKeyHelper::isElevated())
+		return;
+
+	const wstring path = OpenKeyHelper::getFullPath();
+	if (!path.empty()) {
+		const wstring parameters = restartAfterArgument + std::to_wstring(GetCurrentProcessId());
+		SHELLEXECUTEINFOW launch{};
+		launch.cbSize = sizeof(launch);
+		launch.fMask = SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI;
+		launch.hwnd = owner;
+		launch.lpVerb = L"runas";
+		launch.lpFile = path.c_str();
+		launch.lpParameters = parameters.c_str();
+		launch.nShow = SW_SHOWNORMAL;
+		if (ShellExecuteExW(&launch)) {
+			onOpenKeyExit();
+			return;
+		}
+		if (GetLastError() == ERROR_CANCELLED)
+			return;
+	}
+
+	MessageBox(owner, L"Không thể khởi động lại OpenKey với quyền quản trị.", L"OpenKey", MB_OK | MB_ICONERROR);
 }
 
 void AppDelegate::onOpenKeyExit() {

@@ -25,6 +25,8 @@ static BYTE* _regData = 0;
 
 static LPCTSTR sk = TEXT("SOFTWARE\\TuyenMai\\OpenKey");
 static HKEY hKey;
+static constexpr wchar_t runKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+static constexpr wchar_t runValue[] = L"OpenKey";
 static TCHAR _executePath[MAX_PATH];
 static bool _hasGetPath = false;
 
@@ -135,11 +137,48 @@ string & OpenKeyHelper::getLastAppExecuteName() {
 }
 
 wstring OpenKeyHelper::getFullPath() {
-	HMODULE hModule = GetModuleHandle(NULL);
-	TCHAR path[MAX_PATH];
-	GetModuleFileName(hModule, path, MAX_PATH);
-	wstring rs(path);
-	return rs;
+	wchar_t path[MAX_PATH];
+	const DWORD length = GetModuleFileNameW(nullptr, path, _countof(path));
+	if (length == 0 || length >= _countof(path))
+		return {};
+	return wstring(path, length);
+}
+
+bool OpenKeyHelper::isRunOnStartupRegistered() {
+	DWORD bytes = 0;
+	return RegGetValueW(HKEY_CURRENT_USER, runKey, runValue, RRF_RT_REG_SZ, nullptr, nullptr, &bytes) == ERROR_SUCCESS
+		&& bytes > sizeof(wchar_t);
+}
+
+bool OpenKeyHelper::setRunOnStartup(bool enabled) {
+	if (!enabled) {
+		const LSTATUS result = RegDeleteKeyValueW(HKEY_CURRENT_USER, runKey, runValue);
+		return result == ERROR_SUCCESS || result == ERROR_FILE_NOT_FOUND || result == ERROR_PATH_NOT_FOUND;
+	}
+
+	const wstring path = getFullPath();
+	if (path.empty())
+		return false;
+
+	const wstring command = L"\"" + path + L"\"";
+	constexpr size_t maxRunCommandLength = 260;
+	if (command.size() > maxRunCommandLength)
+		return false;
+
+	const DWORD bytes = static_cast<DWORD>((command.size() + 1) * sizeof(wchar_t));
+	return RegSetKeyValueW(HKEY_CURRENT_USER, runKey, runValue, REG_SZ, command.c_str(), bytes) == ERROR_SUCCESS;
+}
+
+bool OpenKeyHelper::isElevated() {
+	HANDLE token;
+	if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token))
+		return false;
+
+	TOKEN_ELEVATION elevation{};
+	DWORD bytes = 0;
+	const BOOL success = GetTokenInformation(token, TokenElevation, &elevation, sizeof(elevation), &bytes);
+	CloseHandle(token);
+	return success && elevation.TokenIsElevated != 0;
 }
 
 namespace {

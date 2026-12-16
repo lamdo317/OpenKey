@@ -20,8 +20,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE hInstance,
 						_In_ int       nCmdShow)
 {
 	UNREFERENCED_PARAMETER(hPrevInstance);
-	UNREFERENCED_PARAMETER(lpCmdLine);
 	
 	AppDelegate app;
-	return app.run(hInstance);
+	return app.run(hInstance, lpCmdLine);
 }

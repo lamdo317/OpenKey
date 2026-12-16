@@ -176,6 +176,16 @@ void MainControlDialog::initDialog() {
     checkShowOnStartup = GetDlgItem(hTabPage3, IDC_CHECK_SHOW_ON_STARTUP);
     createToolTip(checkShowOnStartup, IDS_STRING_SHOW_ON_STARTUP);
 
+    checkRunWithWindows = GetDlgItem(hTabPage3, IDC_CHECK_RUN_WITH_WINDOWS);
+    createToolTip(checkRunWithWindows, IDS_STRING_RUN_ON_STARTUP);
+
+    HWND restartAsAdmin = GetDlgItem(hTabPage3, IDC_BUTTON_RESTART_AS_ADMIN);
+    if (OpenKeyHelper::isElevated()) {
+        SetWindowTextW(restartAsAdmin, L"Đang chạy với quyền quản trị");
+        EnableWindow(restartAsAdmin, FALSE);
+    } else {
+        SendMessage(restartAsAdmin, BCM_SETSHIELD, 0, TRUE);
+    }
 
     checkCreateDesktopShortcut = GetDlgItem(hTabPage3, IDC_CHECK_CHECK_CREATE_SHORTCUT);
     createToolTip(checkCreateDesktopShortcut, IDS_STRING_CREATE_DESKTOP);
@@ -228,6 +238,9 @@ INT_PTR MainControlDialog::eventProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM
         }
         case IDC_BUTTON_MACRO_TABLE:
             AppDelegate::getInstance()->onMacroTable();
+            break;
+        case IDC_BUTTON_RESTART_AS_ADMIN:
+            AppDelegate::getInstance()->onRestartAsAdministrator(hDlg);
             break;
         case IDC_BUTTON_GO_SOURCE_CODE:
             ShellExecute(NULL, _T("open"), _T("https://github.com/tuyenvm/OpenKey"), NULL, NULL, SW_SHOWNORMAL);
@@ -330,6 +343,8 @@ void MainControlDialog::fillData() {
     SendMessage(checkModernOrthorgraphy, BM_SETCHECK, vUseModernOrthography ? 1 : 0, 0);
     SendMessage(checkFixRecommendBrowser, BM_SETCHECK, vFixRecommendBrowser ? 1 : 0, 0);
     SendMessage(checkShowOnStartup, BM_SETCHECK, vShowOnStartUp ? 1 : 0, 0);
+    SendMessage(checkRunWithWindows, BM_SETCHECK,
+        OpenKeyHelper::isRunOnStartupRegistered() ? BST_CHECKED : BST_UNCHECKED, 0);
     SendMessage(checkSpelling, BM_SETCHECK, vCheckSpelling ? 1 : 0, 0);
     SendMessage(checkRestoreIfWrongSpelling, BM_SETCHECK, vRestoreIfWrongSpelling ? 1 : 0, 0);
     SendMessage(checkModernIcon, BM_SETCHECK, vUseGrayIcon ? 1 : 0, 0);
@@ -446,6 +461,14 @@ void MainControlDialog::onCheckboxClicked(const HWND& hWnd) {
     else if (hWnd == checkShowOnStartup) {
         val = (int)SendMessage(hWnd, BM_GETCHECK, 0, 0);
         APP_SET_DATA(vShowOnStartUp, val ? 1 : 0);
+    }
+    else if (hWnd == checkRunWithWindows) {
+        const bool enabled = SendMessage(hWnd, BM_GETCHECK, 0, 0) == BST_CHECKED;
+        if (!OpenKeyHelper::setRunOnStartup(enabled)) {
+            SendMessage(hWnd, BM_SETCHECK,
+                OpenKeyHelper::isRunOnStartupRegistered() ? BST_CHECKED : BST_UNCHECKED, 0);
+            MessageBox(hDlg, L"Không thể thay đổi cài đặt khởi động cùng Windows.", L"OpenKey", MB_OK | MB_ICONERROR);
+        }
     }
     else if (hWnd == checkSpelling) {
         val = (int)SendMessage(hWnd, BM_GETCHECK, 0, 0);

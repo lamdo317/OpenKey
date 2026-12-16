@@ -237,12 +237,15 @@ BEGIN
     CONTROL         "Bật bảng này khi khởi động",IDC_CHECK_SHOW_ON_STARTUP,
                     "Button",BS_AUTOCHECKBOX | WS_TABSTOP,7,50,122,10
     CONTROL         "Biểu tượng hiện đại",IDC_CHECK_MODERN_ICON,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,7,69,103,10
+    CONTROL         "Khởi động cùng Windows",IDC_CHECK_RUN_WITH_WINDOWS,
+                    "Button",BS_AUTOCHECKBOX | WS_TABSTOP,7,89,119,10
     CONTROL         "Tạo biểu tượng trên Desktop",IDC_CHECK_CHECK_CREATE_SHORTCUT,
                     "Button",BS_AUTOCHECKBOX | WS_TABSTOP,7,31,119,10
     CONTROL         "Sửa lỗi trên Chromium (beta)",IDC_CHECK_FIX_CHROMIUM,
                     "Button",BS_AUTOCHECKBOX | WS_TABSTOP,151,12,119,10
     CONTROL         "Dùng Clipboard để gửi phím",IDC_CHECK_USE_CLIPBOARD,
                     "Button",BS_AUTOCHECKBOX | WS_TABSTOP,151,50,119,10
+    PUSHBUTTON      "Khởi động lại với quyền quản trị",IDC_BUTTON_RESTART_AS_ADMIN,151,86,126,16
     CONTROL         "Hỗ trợ ứng dụng Metro",IDC_CHECK_SUPPORT_METRO_APP,
                     "Button",BS_AUTOCHECKBOX | WS_TABSTOP,7,12,119,10
 END
@@ -469,6 +472,7 @@ BEGIN
                             "Bạn đang sử dụng Chrome và dùng chế độ gõ Tiếng Việt, bạn chuyển qua Command Prompt và chuyển chế độ gõ qua Tiếng Anh, OpenKey sẽ tự ghi nhớ thao tác cho bạn, khi bạn chuyển về lại Chrome, OpenKey sẽ tự chuyển sang chế độ Tiếng Việt, sau đó nếu lại quay lại Command Prompt, OpenKey cũng sẽ tự đổi qua chế độ Tiếng Anh"
     IDS_STRING_SUPPORT_METRO 
                             "Hỗ trợ các ứng dụng Metro như Facebook Messenger, Instargram,..."
+    IDS_STRING_RUN_ON_STARTUP "Tự chạy OpenKey khi bạn đăng nhập Windows"
     IDS_STRING_SHOW_ON_STARTUP "Hiện bảng điều khiển mỗi lần chạy OpenKey"
     IDS_STRING_CREATE_DESKTOP 
                             "Tạo biểu tượng OpenKey ở Desktop để có thể tìm thấy nhanh khi cần thiết"

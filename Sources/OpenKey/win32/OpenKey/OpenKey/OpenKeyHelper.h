@@ -36,6 +36,10 @@ public:
 
 	static wstring getFullPath();
 
+	static bool isRunOnStartupRegistered();
+	static bool setRunOnStartup(bool enabled);
+	static bool isElevated();
+
 	static bool setClipboardText(const wstring& text);
 
 	static bool quickConvert();
