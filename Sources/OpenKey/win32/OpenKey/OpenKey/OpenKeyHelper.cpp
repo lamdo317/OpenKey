@@ -13,6 +13,7 @@ redistribute your new version, it MUST be open source.
 -----------------------------------------------------------*/
 #include "OpenKeyHelper.h"
 #include <algorithm>
+#include <cctype>
 #include <memory>
 #include <stdarg.h>
 #include <stdexcept>
@@ -283,6 +284,112 @@ bool OpenKeyHelper::setClipboardText(const wstring& text) {
 	return false;
 }
 
+namespace {
+// CF_HTML offsets count UTF-8 bytes from the beginning of the header.
+struct HtmlOffset {
+	size_t position = 0, width = 0, value = 0;
+};
+
+bool readOffset(const string& source, const string& field, HtmlOffset& result) {
+	const size_t label = source.find(field);
+	if (label == string::npos || (label && source[label - 1] != '\n' && source[label - 1] != '\r'))
+		return false;
+	size_t pos = source.find_first_not_of(" \t", label + field.size());
+	if (pos == string::npos)
+		return false;
+	result.position = pos;
+	if (source.compare(pos, 2, "-1") == 0) {
+		result.value = string::npos;
+		pos += 2;
+	} else {
+		while (pos < source.size() && source[pos] >= '0' && source[pos] <= '9') {
+			const size_t digit = source[pos++] - '0';
+			if (result.value > source.size() / 10 || result.value * 10 + digit > source.size())
+				return false;
+			result.value = result.value * 10 + digit;
+		}
+		result.width = pos - result.position;
+		if (!result.width) return false;
+	}
+	return pos < source.size() && (source[pos] == '\r' || source[pos] == '\n');
+}
+
+// Copy tags, quoted attributes, comments and entities verbatim. Decline
+// unsupported raw-text elements before changing the clipboard.
+bool convertFragment(const string& source, size_t start, size_t end, string& output) {
+	for (size_t i = start; i < end;) {
+		const size_t begin = i;
+		if (source.compare(i, 4, "<!--") == 0) {
+			const size_t close = source.find("-->", i + 4);
+			if (close == string::npos || close + 3 > end) return false;
+			i = close + 3;
+		} else if (source[i] == '<') {
+			if (!_strnicmp(source.c_str() + i, "<script", 7) ||
+				!_strnicmp(source.c_str() + i, "<style", 6))
+				return false;
+			char quote = 0;
+			while (++i < end) {
+				const char ch = source[i];
+				if (quote) {
+					if (ch == quote) quote = 0;
+				} else if (ch == '\'' || ch == '"') quote = ch;
+				else if (ch == '>') break;
+			}
+			if (i == end) return false;
+			++i;
+		} else if (source[i] == '&') {
+			++i;
+			if (i < end && source[i] == '#') ++i;
+			while (i < end && std::isalnum(static_cast<unsigned char>(source[i]))) ++i;
+			if (i < end && source[i] == ';') ++i;
+			else i = begin + 1;
+		} else {
+			while (i < end && source[i] != '<' && source[i] != '&') ++i;
+			output += convertUtil(source.substr(begin, i - begin));
+			continue;
+		}
+		output.append(source, begin, i - begin);
+	}
+	return true;
+}
+
+bool convertClipboardHtml(const string& source, string& output) {
+	HtmlOffset html, endHtml, fragment, endFragment, selection, endSelection;
+	if (source.find("StartHTML:") == string::npos && source.find("Version:") == string::npos)
+		return convertFragment(source, 0, source.size(), output);
+	if (!readOffset(source, "StartHTML:", html) || !readOffset(source, "EndHTML:", endHtml) ||
+		!readOffset(source, "StartFragment:", fragment) || !readOffset(source, "EndFragment:", endFragment))
+		return false;
+	const size_t first = fragment.value, last = endFragment.value;
+	if (first > last || last > source.size() || (html.value == string::npos) != (endHtml.value == string::npos) ||
+		(html.width && (html.value > first || endHtml.value < last))) return false;
+	const size_t header = html.width ? html.value : first;
+	const bool selected = source.find("StartSelection:") < header || source.find("EndSelection:") < header;
+	if (selected && (!readOffset(source, "StartSelection:", selection) ||
+		!readOffset(source, "EndSelection:", endSelection) || selection.value < first ||
+		endSelection.value > last || selection.value > endSelection.value)) return false;
+
+	output.assign(source, 0, first);
+	auto update = [&](const HtmlOffset& field, size_t value) {
+		const string digits = to_string(value);
+		if (field.position + field.width > header || digits.size() > field.width) return false;
+		output.replace(field.position, field.width, string(field.width - digits.size(), '0') + digits);
+		return true;
+	};
+	size_t cursor = first;
+	if (selected) {
+		if (!convertFragment(source, first, selection.value, output) || !update(selection, output.size()) ||
+			!convertFragment(source, selection.value, endSelection.value, output) ||
+			!update(endSelection, output.size())) return false;
+		cursor = endSelection.value;
+	}
+	if (!convertFragment(source, cursor, last, output) || !update(endFragment, output.size()) ||
+		(endHtml.width && !update(endHtml, output.size() + (endHtml.value - last)))) return false;
+	output.append(source, last, string::npos);
+	return true;
+}
+}
+
 bool OpenKeyHelper::quickConvert() {
 	if (convertToolFromCode > 4 || convertToolToCode > 4)
 		return false;
@@ -311,7 +418,10 @@ bool OpenKeyHelper::quickConvert() {
 	ClipboardMemory html, unicode, savedHtml, savedUnicode;
 	try {
 		if (hasHtml) {
-			html = makeClipboardText(convertUtil(originalHtml));
+			string converted;
+			if (!convertClipboardHtml(originalHtml, converted))
+				return false;
+			html = makeClipboardText(converted);
 			savedHtml = makeClipboardText(originalHtml);
 		}
 		if (hasUnicode) {

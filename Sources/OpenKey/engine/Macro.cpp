@@ -220,23 +220,27 @@ void getAllMacro(vector<vector<Uint32>>& keys, vector<string>& macroTexts, vecto
     }
 }
 
-bool addMacro(const string& macroText, const string& macroContent) {
+static bool insertMacro(decltype(macroMap)& entries, bool overwrite, const string& macroText, const string& macroContent) {
     // The saved format uses one byte for the shortcut length and two for its expansion.
     if (macroText.size() > 255 || macroContent.size() > 65535) return false;
     vector<Uint32> key;
     convert(macroText, key);
-    if (macroMap.find(key) == macroMap.end()) { //add new macro
-        if (macroMap.size() >= 65535) return false;
+    if (entries.find(key) == entries.end()) { //add new macro
+        if (entries.size() >= 65535) return false;
         MacroData data;
         data.macroText = macroText;
         data.macroContent = macroContent;
         convert(macroContent, data.macroContentCode);
-        macroMap[key] = data;
-    } else { //edit this macro
-        macroMap[key].macroContent = macroContent;
-        convert(macroContent, macroMap[key].macroContentCode);
+        entries[key] = data;
+    } else if (overwrite) { //edit this macro
+        entries[key].macroContent = macroContent;
+        convert(macroContent, entries[key].macroContentCode);
     }
     return true;
+}
+
+bool addMacro(const string& macroText, const string& macroContent) {
+    return insertMacro(macroMap, true, macroText, macroContent);
 }
 
 bool deleteMacro(const string& macroText) {
@@ -265,39 +269,40 @@ void saveToFile(const string& path) {
     myfile.close();
 }
 
-void readFromFile(const string& path, const bool& append) {
-    ifstream myfile(path.c_str());
-    string line;
-    int k = 0;
-    size_t pos = 0;
-    string name, content;
-    if (myfile.is_open()) {
-        if (!append) {
-            macroMap.clear();
-        }
-        while (getline (myfile,line) ) {
-            k++;
-            if (k == 1) continue;
-            pos = line.find(":");
-            if (string::npos != pos) {
-                name = line.substr(0, pos);
-                content = line.substr(pos + 1, line.length() - pos - 1);
-				while (name.compare("") == 0 && content.compare("") != 0) {
-					pos = content.find(":");
-					if (string::npos != pos) {
-						name += ":";
-						name += content.substr(0, pos);
-						content = content.substr(pos + 1, line.length() - pos - 1);
-					} else {
-						break;
-					}
-				}
+bool readFromFile(const string& path, const bool& append) {
+    try {
+#ifdef _WIN32
+        ifstream input(utf8ToWideString(path).c_str(), ios::binary);
+#else
+        ifstream input(path.c_str(), ios::binary);
+#endif
+        string line;
+        if (!getline(input, line)) return false;
+        if (line.compare(0, 3, "\xEF\xBB\xBF") == 0) line.erase(0, 3);
+        // Both OpenKey and UniKey exports start with a comment identifying UniKey.
+        if (line.empty() || line[0] != ';' || line.find("UniKey") == string::npos)
+            return false;
 
-                if (name.compare("") != 0 && !hasMacro(name)) {
-                    addMacro(name, content);
-                }
-            }
+        decltype(macroMap) pending;
+        if (append) pending = macroMap;
+        bool found = false;
+        while (getline(input, line)) {
+            if (!line.empty() && line.back() == '\r') line.pop_back();
+            if (line.empty()) continue;
+            // A shortcut may itself start with a colon.
+            const size_t separator = line.find(':', 1);
+            if (separator == string::npos || separator + 1 == line.size() ||
+                line.find('\0') != string::npos || line.size() > 255 + 1 + 65535 ||
+                wideStringToUtf8(utf8ToWideString(line)) != line)
+                return false;
+            if (!insertMacro(pending, false, line.substr(0, separator), line.substr(separator + 1)))
+                return false;
+            found = true;
         }
-        myfile.close();
+        if (!found || input.bad() || !input.eof()) return false;
+        macroMap.swap(pending);
+        return true;
+    } catch (const std::range_error&) {
+        return false;
     }
 }

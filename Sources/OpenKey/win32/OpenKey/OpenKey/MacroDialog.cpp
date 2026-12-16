@@ -202,7 +202,7 @@ void MacroDialog::onImportMacroButton() {
 	ofn.lStructSize = sizeof(ofn);
 	ofn.hwndOwner = hDlg;
 	ofn.lpstrFile = szFile;
-	ofn.nMaxFile = sizeof(szFile);
+	ofn.nMaxFile = _countof(szFile);
 	ofn.lpstrFilter = _T("Text file (*.txt)\0*.txt\0All (*.*)\0*.*\0");
 	ofn.nFilterIndex = 1;
 	ofn.lpstrFileTitle = NULL;
@@ -218,7 +218,11 @@ void MacroDialog::onImportMacroButton() {
 			MB_ICONEXCLAMATION | MB_YESNO
 		);
 		wstring path = ofn.lpstrFile;
-		readFromFile(wideStringToUtf8(path), msgboxID == IDYES);
+		if (!readFromFile(wideStringToUtf8(path), msgboxID == IDYES)) {
+			MessageBoxW(hDlg, L"Không thể đọc tập tin gõ tắt hoặc dữ liệu không hợp lệ. Dữ liệu hiện tại được giữ nguyên.",
+				L"Dữ liệu gõ tắt", MB_OK | MB_ICONERROR);
+			return;
+		}
 		saveAndReload();
 	}
 }
@@ -230,7 +234,7 @@ void MacroDialog::onExportMacrobutton() {
 	ofn.lStructSize = sizeof(ofn);
 	ofn.hwndOwner = hDlg;
 	ofn.lpstrFile = szFile;
-	ofn.nMaxFile = sizeof(szFile);
+	ofn.nMaxFile = _countof(szFile);
 	ofn.lpstrFilter = _T("Text file (*.txt)\0*.txt\0");
 	ofn.lpstrFileTitle = (LPTSTR)_T("lpstrFile");
 	ofn.nFilterIndex = 1;

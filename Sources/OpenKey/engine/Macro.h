@@ -70,6 +70,6 @@ void saveToFile(const string& path);
 /**
  * Load macro data from disk
  */
-void readFromFile(const string& path, const bool& append=true);
+bool readFromFile(const string& path, const bool& append=true);
 
 #endif /* Macro_h */
