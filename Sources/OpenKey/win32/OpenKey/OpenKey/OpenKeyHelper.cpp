@@ -22,20 +22,13 @@ redistribute your new version, it MUST be open source.
 
 #pragma comment(lib, "version.lib")
 
-static BYTE* _regData = 0;
-
 static LPCTSTR sk = TEXT("SOFTWARE\\TuyenMai\\OpenKey");
-static HKEY hKey;
 static constexpr wchar_t runKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 static constexpr wchar_t runValue[] = L"OpenKey";
 static TCHAR _executePath[MAX_PATH];
 static bool _hasGetPath = false;
 
-static DWORD _cacheProcessId = 0, _tempProcessId = 0;
-static HWND _tempWnd;
-static TCHAR _exePath[1024] = { 0 };
-static LPCTSTR _exeName = _exePath;
-static HANDLE _proc;
+static DWORD _cacheProcessId = 0;
 static string _exeNameUtf8 = "TheOpenKeyProject";
 static string _unknownProgram = "UnknownProgram";
 
@@ -43,55 +36,39 @@ int CF_RTF = RegisterClipboardFormat(_T("Rich Text Format"));
 int CF_HTML = RegisterClipboardFormat(_T("HTML Format"));
 int CF_OPENKEY = RegisterClipboardFormat(_T("OpenKey Format"));
 
-void OpenKeyHelper::openKey() {
-	LONG nError = RegOpenKeyEx(HKEY_CURRENT_USER, sk, NULL, KEY_ALL_ACCESS, &hKey);
-	if (nError == ERROR_FILE_NOT_FOUND) 	{
-		nError = RegCreateKeyEx(HKEY_CURRENT_USER, sk, NULL, NULL, REG_OPTION_NON_VOLATILE, KEY_QUERY_VALUE | KEY_SET_VALUE, NULL, &hKey, NULL);
-	}
-	if (nError) {
-		LOG(L"result %d\n", nError);
-	}
+// Settings can be saved from the keyboard hook. Report errors on the
+// tray window's message loop, never in a modal dialog inside the hook.
+static void reportSaveFailure(LSTATUS result) {
+	static bool notified = false;
+	const HWND window = SystemTrayHelper::getWindow();
+	if (result != ERROR_SUCCESS && !notified && window)
+		notified = PostMessageW(window, WM_SETTINGS_SAVE_FAILED, result, 0) != FALSE;
 }
 
-void OpenKeyHelper::setRegInt(LPCTSTR key, const int & val) {
-	openKey();
-	RegSetValueEx(hKey, key, 0, REG_DWORD, (LPBYTE)&val, sizeof(val));
-	RegCloseKey(hKey);
+void OpenKeyHelper::setRegInt(LPCTSTR key, const int& val) {
+	reportSaveFailure(RegSetKeyValueW(HKEY_CURRENT_USER, sk, key, REG_DWORD, &val, sizeof(val)));
 }
 
-int OpenKeyHelper::getRegInt(LPCTSTR key, const int & defaultValue) {
-	openKey();
-	int val = defaultValue;
-	DWORD size = sizeof(val);
-	if (ERROR_SUCCESS != RegQueryValueEx(hKey, key, 0, 0, (LPBYTE)&val, &size)) {
-		val = defaultValue;
-	}
-	RegCloseKey(hKey);
-	return val;
+int OpenKeyHelper::getRegInt(LPCTSTR key, const int& defaultValue) {
+	int value = 0;
+	DWORD bytes = sizeof(value);
+	return RegGetValueW(HKEY_CURRENT_USER, sk, key, RRF_RT_REG_DWORD, nullptr, &value, &bytes)
+		== ERROR_SUCCESS && bytes == sizeof(value) ? value : defaultValue;
 }
 
-void OpenKeyHelper::setRegBinary(LPCTSTR key, const BYTE * pData, const int & size) {
-	openKey();
-	RegSetValueEx(hKey, key, 0, REG_BINARY, pData, size);
-	RegCloseKey(hKey);
+void OpenKeyHelper::setRegBinary(LPCTSTR key, const BYTE* data, const int& size) {
+	reportSaveFailure(RegSetKeyValueW(HKEY_CURRENT_USER, sk, key, REG_BINARY, data, size));
 }
 
-BYTE * OpenKeyHelper::getRegBinary(LPCTSTR key, DWORD& outSize) {
-	openKey();
-	if (_regData) {
-		delete[] _regData;
-		_regData = NULL;
-	}
-	DWORD size = 0;
-	RegQueryValueEx(hKey, key, 0, 0, 0, &size);
-	_regData = new BYTE[size];
-	if (ERROR_SUCCESS != RegQueryValueEx(hKey, key, 0, 0, _regData, &size)) {
-		delete[] _regData;
-		_regData = NULL;
-	}
-	outSize = size;
-	RegCloseKey(hKey);
-	return _regData;
+vector<BYTE> OpenKeyHelper::getRegBinary(LPCTSTR key) {
+	DWORD bytes = 0;
+	if (RegGetValueW(HKEY_CURRENT_USER, sk, key, RRF_RT_REG_BINARY, nullptr, nullptr, &bytes)
+		!= ERROR_SUCCESS || !bytes || bytes > INT_MAX) return {};
+	vector<BYTE> result(bytes);
+	if (RegGetValueW(HKEY_CURRENT_USER, sk, key, RRF_RT_REG_BINARY, nullptr, result.data(), &bytes)
+		!= ERROR_SUCCESS) return {};
+	result.resize(bytes);
+	return result;
 }
 
 LPTSTR OpenKeyHelper::getExecutePath() {
@@ -104,30 +81,32 @@ LPTSTR OpenKeyHelper::getExecutePath() {
 }
 
 string& OpenKeyHelper::getFrontMostAppExecuteName() {
-	_tempWnd = GetForegroundWindow();
-	GetWindowThreadProcessId(_tempWnd, &_tempProcessId);
-	if (_tempProcessId == _cacheProcessId) {
+	DWORD pid = 0;
+	GetWindowThreadProcessId(GetForegroundWindow(), &pid);
+	if (pid && pid == _cacheProcessId) return _exeNameUtf8;
+
+	HANDLE process = pid ? OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid) : nullptr;
+	wchar_t path[1024];
+	DWORD size = _countof(path);
+	const bool found = process && QueryFullProcessImageNameW(process, 0, path, &size);
+	if (process) CloseHandle(process);
+	const wchar_t* slash = found ? wcsrchr(path, L'\\') : nullptr;
+	if (!slash || !slash[1]) {
+		_cacheProcessId = 0;
+		_exeNameUtf8 = _unknownProgram;
 		return _exeNameUtf8;
 	}
-	_cacheProcessId = _tempProcessId;
-	_proc = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, FALSE, _tempProcessId);
-	GetProcessImageFileName((HMODULE)_proc, _exePath, 1024);
-	CloseHandle(_proc);
-	
-	if (wcscmp(_exePath, _T("")) == 0) {
-		return _unknownProgram;
+	const wchar_t* name = slash + 1;
+	if (_wcsicmp(name, L"OpenKey64.exe") && _wcsicmp(name, L"OpenKey32.exe") &&
+		_wcsicmp(name, L"explorer.exe")) {
+		const int bytes = WideCharToMultiByte(CP_UTF8, 0, name, -1, nullptr, 0, nullptr, nullptr);
+		string utf8(bytes, '\0');
+		if (bytes <= 1 || !WideCharToMultiByte(CP_UTF8, 0, name, -1, &utf8[0], bytes, nullptr, nullptr))
+			_exeNameUtf8 = _unknownProgram;
+		else
+			_exeNameUtf8.assign(utf8, 0, bytes - 1);
 	}
-	_exeName = _tcsrchr(_exePath, '\\') + 1;
-	if (wcscmp(_exeName, _T("OpenKey64.exe")) == 0 ||
-		wcscmp(_exeName, _T("OpenKey32.exe")) == 0 || 
-		wcscmp(_exeName, _T("explorer.exe")) == 0) {
-		return _exeNameUtf8;
-	}
-	int size_needed = WideCharToMultiByte(CP_UTF8, 0, _exeName, (int)lstrlen(_exeName), NULL, 0, NULL, NULL);
-	std::string strTo(size_needed, 0);
-	WideCharToMultiByte(CP_UTF8, 0, _exeName, (int)lstrlen(_exeName), &strTo[0], size_needed, NULL, NULL);
-	_exeNameUtf8 = strTo;
-	//LOG(L"%s\n", utf8ToWideString(_exeNameUtf8).c_str());
+	_cacheProcessId = pid;
 	return _exeNameUtf8;
 }
 
@@ -146,9 +125,16 @@ wstring OpenKeyHelper::getFullPath() {
 }
 
 bool OpenKeyHelper::isRunOnStartupRegistered() {
-	DWORD bytes = 0;
-	return RegGetValueW(HKEY_CURRENT_USER, runKey, runValue, RRF_RT_REG_SZ, nullptr, nullptr, &bytes) == ERROR_SUCCESS
-		&& bytes > sizeof(wchar_t);
+	const wstring path = getFullPath();
+	if (path.empty()) return false;
+	wchar_t command[MAX_PATH + 1]{};
+	DWORD bytes = sizeof(command);
+	if (RegGetValueW(HKEY_CURRENT_USER, runKey, runValue, RRF_RT_REG_SZ,
+		nullptr, command, &bytes) != ERROR_SUCCESS || bytes != (wcslen(command) + 1) * sizeof(wchar_t))
+		return false;
+	const wstring quoted = L"\"" + path + L"\"";
+	return _wcsicmp(command, quoted.c_str()) == 0 ||
+		(path.find_first_of(L" \t") == wstring::npos && _wcsicmp(command, path.c_str()) == 0);
 }
 
 bool OpenKeyHelper::setRunOnStartup(bool enabled) {
@@ -254,34 +240,35 @@ bool publishClipboardText(UINT format, ClipboardMemory& text) {
 
 }
 
+// Only reuse clipboard data written by the typing path. Quick Convert and
+// external copies change the sequence number and must remain untouched.
+static DWORD typingSequence = 0;
+
+bool OpenKeyHelper::ownsTypingClipboard() {
+	return typingSequence != 0 && GetClipboardSequenceNumber() == typingSequence;
+}
+
 bool OpenKeyHelper::setClipboardText(const wstring& text) {
-	auto memory = makeClipboardText(text);
-	if (!memory)
-		return false;
-
 	const Clipboard clipboard(SystemTrayHelper::getWindow());
-	if (!clipboard)
+	if (!clipboard) return false;
+	SetLastError(ERROR_SUCCESS);
+	const int formats = CountClipboardFormats();
+	if (formats ? !ownsTypingClipboard() : GetLastError() != ERROR_SUCCESS)
 		return false;
 
-	ClipboardMemory savedUnicode, savedHtml;
-	if (IsClipboardFormatAvailable(CF_UNICODETEXT)) {
-		wstring original;
-		if (!readClipboardText(CF_UNICODETEXT, original) || !(savedUnicode = makeClipboardText(original)))
+	auto memory = makeClipboardText(text);
+	if (!memory) return false;
+	ClipboardMemory saved;
+	if (formats) {
+		wstring previous;
+		if (!readClipboardText(CF_UNICODETEXT, previous) || !(saved = makeClipboardText(previous)))
 			return false;
 	}
-	if (CF_HTML != 0 && IsClipboardFormatAvailable(CF_HTML)) {
-		string original;
-		if (!readClipboardText(CF_HTML, original) || !(savedHtml = makeClipboardText(original)))
-			return false;
-	}
-	if (!EmptyClipboard())
-		return false;
-	if (publishClipboardText(CF_UNICODETEXT, memory))
-		return true;
-
-	publishClipboardText(CF_UNICODETEXT, savedUnicode);
-	publishClipboardText(CF_HTML, savedHtml);
-	return false;
+	if (!EmptyClipboard()) return false;
+	const bool published = publishClipboardText(CF_UNICODETEXT, memory);
+	if (!published) publishClipboardText(CF_UNICODETEXT, saved);
+	typingSequence = GetClipboardSequenceNumber();
+	return published && typingSequence != 0;
 }
 
 namespace {

@@ -13,6 +13,7 @@ redistribute your new version, it MUST be open source.
 -----------------------------------------------------------*/
 #include "AppDelegate.h"
 #include <cerrno>
+#include <memory>
 
 static AppDelegate* _instance;
 static constexpr wchar_t restartAfterArgument[] = L"--restart-after=";
@@ -101,20 +102,31 @@ int AppDelegate::run(HINSTANCE hInstance, const wchar_t* commandLine) {
 		return 1;
 	}
 
-	//check app has already run or not
-	HWND previousInstance = FindWindow(APP_CLASS, NULL);
-	if (previousInstance) {
-		MessageBeep(MB_OK);
-		SendMessage(previousInstance, WM_USER + 2019, 0, 0);
-		PostQuitMessage(0);
+	// Serialize simultaneous launches even before the tray window exists.
+	// Acquire only after the previous instance exits during elevation.
+	HANDLE mutex = CreateMutexW(nullptr, FALSE, L"Local\\OpenKeyVietnameseInputMethod");
+	const DWORD status = GetLastError();
+	std::unique_ptr<void, decltype(&CloseHandle)> instance(mutex, CloseHandle);
+	HWND previousInstance = FindWindow(APP_CLASS, nullptr);
+	if (previousInstance || status == ERROR_ALREADY_EXISTS) {
+		if (previousInstance && !PostMessageW(previousInstance, WM_USER + 2019, 0, 0))
+			MessageBeep(MB_ICONWARNING);
 		return 0;
 	}
+	if (!mutex) {
+		MessageBoxW(nullptr, L"Không thể kiểm tra phiên bản OpenKey đang chạy.", L"OpenKey", MB_ICONERROR);
+		return 1;
+	}
 
-	//init OpenKey Engine
-	OpenKeyManager::initEngine();
-
-	//create system tray
-	SystemTrayHelper::createSystemTrayIcon(hInstance);
+	if (!OpenKeyManager::initEngine()) {
+		MessageBoxW(nullptr, L"Không thể khởi tạo bộ gõ OpenKey.", L"OpenKey", MB_ICONERROR);
+		return 1;
+	}
+	if (!SystemTrayHelper::createSystemTrayIcon(hInstance)) {
+		OpenKeyManager::freeEngine();
+		MessageBoxW(nullptr, L"Không thể tạo cửa sổ OpenKey.", L"OpenKey", MB_ICONERROR);
+		return 1;
+	}
 	SystemTrayHelper::updateData();
 
 	//create main control

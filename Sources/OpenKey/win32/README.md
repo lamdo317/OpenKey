@@ -49,6 +49,8 @@ Mặc định, OpenKey cho phép gõ với chế độ bỏ dấu tự do, khôn
 - Vào [đây](https://github.com/tuyenvm/OpenKey/releases/latest) tải file `.zip` phiên bản mới nhất về máy, giải nén vào nơi bất kỳ.
 - Nhấp đúp vô `OpenKey.exe` để chạy chương trình.
 - Để OpenKey tự chạy khi bạn đăng nhập Windows, mở bảng điều khiển, chọn tab **Hệ thống** và bật **Khởi động cùng Windows**. Bỏ chọn **Bật bảng này khi khởi động** nếu bạn chỉ muốn thấy biểu tượng ở khay hệ thống.
+- Khi bật **Dùng Clipboard để gửi phím**, OpenKey chỉ dùng Clipboard nếu đang trống hoặc vẫn chứa dữ liệu do bộ gõ vừa tạo. Khi bạn sao chép văn bản, hình ảnh hoặc tệp, OpenKey chuyển sang gửi từng phím để giữ nội dung đã sao chép. **Chuyển mã nhanh** vẫn thay đổi nội dung Clipboard theo yêu cầu.
+- Nếu di chuyển OpenKey sang thư mục khác, hãy mở bản mới và bật lại **Khởi động cùng Windows** để cập nhật đường dẫn.
 - Nếu cần gõ tiếng Việt trong một ứng dụng đang chạy với quyền quản trị, chọn **Hệ thống** → **Khởi động lại với quyền quản trị** và xác nhận yêu cầu của Windows. Quyền quản trị chỉ áp dụng cho lần chạy đó.
 - Xong rồi một biểu tượng chữ `V` sẽ hiện trên system tray, đúp click vô đó để mở bảng điều khiển, cấu hình những thứ bạn cần.
 - Xong.

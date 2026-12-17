@@ -20,7 +20,7 @@ public:
 	static vector<LPCTSTR>& getInputType();
 	static vector<LPCTSTR>& getTableCode();
 
-	static void initEngine();
+	static bool initEngine();
 	static void freeEngine();
 
 

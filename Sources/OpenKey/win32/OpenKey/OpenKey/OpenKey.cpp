@@ -62,15 +62,16 @@ LRESULT CALLBACK mouseHookProcess(int nCode, WPARAM wParam, LPARAM lParam);
 VOID CALLBACK winEventProcCallback(HWINEVENTHOOK hWinEventHook, DWORD dwEvent, HWND hwnd, LONG idObject, LONG idChild, DWORD dwEventThread, DWORD dwmsEventTime);
 
 void OpenKeyFree() {
-	UnhookWindowsHookEx(hMouseHook);
-	UnhookWindowsHookEx(hKeyboardHook);
-	UnhookWinEvent(hSystemEvent);
+	if (hMouseHook) UnhookWindowsHookEx(hMouseHook);
+	if (hKeyboardHook) UnhookWindowsHookEx(hKeyboardHook);
+	if (hSystemEvent) UnhookWinEvent(hSystemEvent);
 }
 
-void OpenKeyInit() {
+bool OpenKeyInit() {
 	APP_GET_DATA(vLanguage, 1);
 	vLanguage &= 1;
 	APP_GET_DATA(vInputType, 0);
+	if (vInputType < 0 || vInputType > 2) vInputType = 0;
 	vFreeMark = 0;
 	APP_GET_DATA(vCodeTable, 0);
 	if (vCodeTable < 0 || vCodeTable > 4) vCodeTable = 0;
@@ -141,20 +142,21 @@ void OpenKeyInit() {
 	if (GetKeyState(VK_SCROLL) < 0) _flag |= MASK_SCROLL;
 
 	//init and load macro data
-	DWORD macroDataSize;
-	BYTE* macroData = OpenKeyHelper::getRegBinary(_T("macroData"), macroDataSize);
-	initMacroMap((Byte*)macroData, (int)macroDataSize);
-
-	//init and load smart switch key data
-	DWORD smartSwitchKeySize;
-	BYTE* data = OpenKeyHelper::getRegBinary(_T("smartSwitchKey"), smartSwitchKeySize);
-	initSmartSwitchKey((Byte*)data, (int)smartSwitchKeySize);
+	const auto macroData = OpenKeyHelper::getRegBinary(_T("macroData"));
+	initMacroMap(macroData.data(), static_cast<int>(macroData.size()));
+	const auto data = OpenKeyHelper::getRegBinary(_T("smartSwitchKey"));
+	initSmartSwitchKey(data.data(), static_cast<int>(data.size()));
 
 	//init hook
 	HINSTANCE hInstance = GetModuleHandle(NULL);
 	hKeyboardHook = SetWindowsHookEx(WH_KEYBOARD_LL, keyboardHookProcess, hInstance, 0);
 	hMouseHook = SetWindowsHookEx(WH_MOUSE_LL, mouseHookProcess, hInstance, 0);
 	hSystemEvent = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, NULL, winEventProcCallback, 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+	if (!hKeyboardHook || !hMouseHook || !hSystemEvent) {
+		OpenKeyFree();
+		return false;
+	}
+	return true;
 }
 
 void saveSmartSwitchKeyData() {
@@ -184,16 +186,31 @@ static inline void prepareUnicodeEvent(INPUT& input, const Uint16& unicode, cons
 	input.ki.dwExtraInfo = 1;
 }
 
-static void SendCombineKey(const Uint16& key1, const Uint16& key2, const DWORD& flagKey1=0, const DWORD& flagKey2 = 0) {
-	prepareKeyEvent(keyEvent[0], key1, true, flagKey1);
-	SendInput(1, keyEvent, sizeof(INPUT));
+// One physical key can generate multiple edits. Stop on the first short
+// write and only pass through the original key if no edit reached Windows.
+static bool sentAnyInput = false;
+static bool submitKeys(INPUT* events, UINT count) {
+	const UINT sent = SendInput(count, events, sizeof(INPUT));
+	sentAnyInput |= sent != 0;
+	if (sent == count) return true;
 
-	prepareKeyEvent(keyEvent[0], key2, true, flagKey2);
-	prepareKeyEvent(keyEvent[1], key2, false, flagKey2);
-	SendInput(2, keyEvent, sizeof(INPUT));
+	// Release keys from an incomplete down/up pair or Shift chord.
+	if (sent != 0) {
+		const UINT release = count == 4 && sent == 1 ? 3 : sent;
+		SendInput(count - release, events + release, sizeof(INPUT));
+	}
+	_syncKey.clear();
+	startNewSession();
+	return false;
+}
 
-	prepareKeyEvent(keyEvent[0], key1, false, flagKey1);
-	SendInput(1, keyEvent, sizeof(INPUT));
+static bool SendCombineKey(const Uint16& key1, const Uint16& key2, const DWORD& flagKey1=0, const DWORD& flagKey2 = 0) {
+	INPUT chord[4]{};
+	prepareKeyEvent(chord[0], key1, true, flagKey1);
+	prepareKeyEvent(chord[1], key2, true, flagKey2);
+	prepareKeyEvent(chord[2], key2, false, flagKey2);
+	prepareKeyEvent(chord[3], key1, false, flagKey1);
+	return submitKeys(chord, _countof(chord));
 }
 
 struct KeyText {
@@ -219,11 +236,8 @@ static KeyText GetKeyText(Uint32 data) {
 	return {code, 0};
 }
 
-static void SendKeyCode(Uint32 data) {
+static bool SendKeyCode(Uint32 data) {
 	const KeyText text = GetKeyText(data);
-	if (IS_DOUBLE_CODE(vCodeTable))
-		InsertKeyLength(text.second == 0 ? 1 : 2);
-
 	if (text.first == 0) {
 		prepareKeyEvent(keyEvent[0], static_cast<Uint16>(data), true);
 		prepareKeyEvent(keyEvent[1], static_cast<Uint16>(data), false);
@@ -231,26 +245,25 @@ static void SendKeyCode(Uint32 data) {
 		prepareUnicodeEvent(keyEvent[0], text.first, true);
 		prepareUnicodeEvent(keyEvent[1], text.first, false);
 	}
-	SendInput(2, keyEvent, sizeof(INPUT));
+	if (!submitKeys(keyEvent, 2)) return false;
 	if (text.second != 0) {
 		prepareUnicodeEvent(keyEvent[0], text.second, true);
 		prepareUnicodeEvent(keyEvent[1], text.second, false);
-		SendInput(2, keyEvent, sizeof(INPUT));
+		if (!submitKeys(keyEvent, 2)) return false;
 	}
+	if (IS_DOUBLE_CODE(vCodeTable)) InsertKeyLength(text.second == 0 ? 1 : 2);
+	return true;
 }
 
-static void SendBackspace() {
-	SendInput(2, backspaceEvent, sizeof(INPUT));
+static bool SendBackspace() {
+	if (!submitKeys(backspaceEvent, 2)) return false;
 	if (vSupportMetroApp && OpenKeyHelper::getLastAppExecuteName().compare("ApplicationFrameHost.exe") == 0) {//Metro App
 		SendMessage(HWND_BROADCAST, WM_CHAR, VK_BACK, 0L);
 		SendMessage(HWND_BROADCAST, WM_CHAR, VK_BACK, 0L);
 	}
 	if (IS_DOUBLE_CODE(vCodeTable) && !_syncKey.empty()) {
 		if (_syncKey.back() > 1) {
-			/*if (!(vCodeTable == 3 && containUnicodeCompoundApp(FRONT_APP))) {
-				SendInput(2, backspaceEvent, sizeof(INPUT));
-			}*/
-			SendInput(2, backspaceEvent, sizeof(INPUT));
+			if (!submitKeys(backspaceEvent, 2)) return false;
 			if (vSupportMetroApp && OpenKeyHelper::getLastAppExecuteName().compare("ApplicationFrameHost.exe") == 0) {//Metro App
 				SendMessage(HWND_BROADCAST, WM_CHAR, VK_BACK, 0L);
 				SendMessage(HWND_BROADCAST, WM_CHAR, VK_BACK, 0L);
@@ -258,15 +271,16 @@ static void SendBackspace() {
 		}
 		_syncKey.pop_back();
 	}
+	return true;
 }
 
-static void SendEmptyCharacter() {
+static bool SendEmptyCharacter() {
 	if (IS_DOUBLE_CODE(vCodeTable))
 		InsertKeyLength(1);
 
 	prepareUnicodeEvent(keyEvent[0], 0x202F, true);
 	prepareUnicodeEvent(keyEvent[1], 0x202F, false);
-	SendInput(2, keyEvent, sizeof(INPUT));
+	return submitKeys(keyEvent, 2);
 }
 
 static bool PrepareClipboardText(bool fromMacro, vector<Uint16>& lengths, Uint16 restoreCharacter = 0) {
@@ -299,9 +313,10 @@ static bool PrepareClipboardText(bool fromMacro, vector<Uint16>& lengths, Uint16
 	return !text.empty() && OpenKeyHelper::setClipboardText(text);
 }
 
-static void PasteClipboardText(const vector<Uint16>& lengths) {
-	SendCombineKey(KEY_LEFT_SHIFT, VK_INSERT, 0, KEYEVENTF_EXTENDEDKEY);
+static bool PasteClipboardText(const vector<Uint16>& lengths) {
+	if (!SendCombineKey(KEY_LEFT_SHIFT, VK_INSERT, 0, KEYEVENTF_EXTENDEDKEY)) return false;
 	_syncKey.insert(_syncKey.end(), lengths.begin(), lengths.end());
+	return true;
 }
 
 bool checkHotKey(int hotKeyData, bool checkKeyCode = true) {
@@ -337,48 +352,31 @@ void switchLanguage() {
 	startNewSession();
 }
 
-static void SendPureCharacter(const Uint16& ch) {
-	if (ch < 128)
-		SendKeyCode(ch);
-	else {
-		prepareUnicodeEvent(keyEvent[0], ch, true);
-		prepareUnicodeEvent(keyEvent[1], ch, false);
-		SendInput(2, keyEvent, sizeof(INPUT));
-		if (IS_DOUBLE_CODE(vCodeTable)) {
-			InsertKeyLength(1);
-		}
-	}
-}
-
-static void handleMacro() {
+static bool handleMacro() {
 	vector<Uint16> lengths;
 	const bool useClipboard = !vSendKeyStepByStep && PrepareClipboardText(true, lengths);
 
 	//fix autocomplete
 	if (vFixRecommendBrowser) {
-		SendEmptyCharacter();
+		if (!SendEmptyCharacter()) return false;
 		pData->backspaceCount++;
 	}
 
 	//send backspace
 	if (pData->backspaceCount > 0) {
 		for (int i = 0; i < pData->backspaceCount; i++) {
-			SendBackspace();
+			if (!SendBackspace()) return false;
 		}
 	}
 	//send real data
-	if (useClipboard) {
-		PasteClipboardText(lengths);
+	if (useClipboard && OpenKeyHelper::ownsTypingClipboard()) {
+		if (!PasteClipboardText(lengths)) return false;
 	} else {
-		for (int i = 0; i < pData->macroData.size(); i++) {
-			if (pData->macroData[i] & PURE_CHARACTER_MASK) {
-				SendPureCharacter(pData->macroData[i]);
-			} else {
-				SendKeyCode(pData->macroData[i]);
-			}
+		for (const auto code : pData->macroData) {
+			if (!SendKeyCode(code)) return false;
 		}
 	}
-	SendKeyCode(_keycode | (_flag & MASK_SHIFT ? CAPS_MASK : 0));
+	return SendKeyCode(_keycode | (_flag & MASK_SHIFT ? CAPS_MASK : 0));
 }
 
 static bool SetModifierMask(const Uint16& vkCode) {
@@ -417,12 +415,18 @@ static bool UnsetModifierMask(const Uint16& vkCode) {
 }
 
 LRESULT CALLBACK keyboardHookProcess(int nCode, WPARAM wParam, LPARAM lParam) {
+	if (nCode < 0) return CallNextHookEx(hKeyboardHook, nCode, wParam, lParam);
 	keyboardData = (KBDLLHOOKSTRUCT *)lParam;
 	//ignore my event
 	if (keyboardData->dwExtraInfo != 0) {
 		return CallNextHookEx(hKeyboardHook, nCode, wParam, lParam);
 	}
 	
+	sentAnyInput = false;
+	const auto failedEdit = [&]() -> LRESULT {
+		return sentAnyInput ? -1 : CallNextHookEx(hKeyboardHook, nCode, wParam, lParam);
+	};
+
 	//ignore if IME pad is open when typing Japanese/Chinese...
 	HWND hWnd = GetForegroundWindow();
 	HWND hIME = ImmGetDefaultIMEWnd(hWnd);
@@ -497,7 +501,7 @@ LRESULT CALLBACK keyboardHookProcess(int nCode, WPARAM wParam, LPARAM lParam) {
 				OTHER_CONTROL_KEY);
 
 			if (pData->code == vReplaceMaro) { //handle macro in english mode
-				handleMacro();
+				if (!handleMacro()) return failedEdit();
 				return NULL;
 			}
 		}
@@ -520,7 +524,7 @@ LRESULT CALLBACK keyboardHookProcess(int nCode, WPARAM wParam, LPARAM lParam) {
 					if (_syncKey.size() > 0) {
 						if (_syncKey.back() > 1 && (vCodeTable == 2 || vCodeTable == 3)) {
 							//send one more backspace
-							SendInput(2, backspaceEvent, sizeof(INPUT));
+							if (!submitKeys(backspaceEvent, 2)) return failedEdit();
 						}
 						_syncKey.pop_back();
 					}
@@ -534,17 +538,17 @@ LRESULT CALLBACK keyboardHookProcess(int nCode, WPARAM wParam, LPARAM lParam) {
 			const Uint32 restoreKey = _keycode | ((_flag & (MASK_CAPITAL | MASK_SHIFT)) ? CAPS_MASK : 0);
 			const Uint16 restoreCharacter = restore && !vSendKeyStepByStep ? keyCodeToCharacter(restoreKey) : 0;
 			vector<Uint16> lengths;
-			const bool useClipboard = !vSendKeyStepByStep && PrepareClipboardText(false, lengths, restoreCharacter);
+			bool useClipboard = !vSendKeyStepByStep && PrepareClipboardText(false, lengths, restoreCharacter);
 
 			//fix autocomplete
 			if (vFixRecommendBrowser && pData->extCode != 4) {
 				if (vFixChromiumBrowser && 
 					std::find(_chromiumBrowser.begin(), _chromiumBrowser.end(), OpenKeyHelper::getLastAppExecuteName()) != _chromiumBrowser.end()) {
-					SendCombineKey(KEY_LEFT_SHIFT, KEY_LEFT, 0, KEYEVENTF_EXTENDEDKEY);
+					if (!SendCombineKey(KEY_LEFT_SHIFT, KEY_LEFT, 0, KEYEVENTF_EXTENDEDKEY)) return failedEdit();
 					if (pData->backspaceCount == 1)
 						pData->backspaceCount--;
 				} else {
-					SendEmptyCharacter();
+					if (!SendEmptyCharacter()) return failedEdit();
 					pData->backspaceCount++;
 				}
 			}
@@ -552,24 +556,25 @@ LRESULT CALLBACK keyboardHookProcess(int nCode, WPARAM wParam, LPARAM lParam) {
 			//send backspace
 			if (pData->backspaceCount > 0 && pData->backspaceCount < MAX_BUFF) {
 				for (int i = 0; i < pData->backspaceCount; ++i) {
-					SendBackspace();
+					if (!SendBackspace()) return failedEdit();
 				}
 			}
 
-			//send new character
+			// Recheck after backspaces, before sending the paste shortcut.
+			useClipboard = useClipboard && OpenKeyHelper::ownsTypingClipboard();
 			if (useClipboard) {
-				PasteClipboardText(lengths);
+				if (!PasteClipboardText(lengths)) return failedEdit();
 			} else if (pData->newCharCount <= MAX_BUFF) {
 				for (int i = pData->newCharCount - 1; i >= 0; --i) {
-					SendKeyCode(pData->charData[i]);
+					if (!SendKeyCode(pData->charData[i])) return failedEdit();
 				}
 			}
-			if (restore && (!useClipboard || restoreCharacter == 0))
-				SendKeyCode(restoreKey);
+			if (restore && (!useClipboard || restoreCharacter == 0) && !SendKeyCode(restoreKey))
+				return failedEdit();
 			if (pData->code == vRestoreAndStartNewSession)
 				startNewSession();
 		} else if (pData->code == vReplaceMaro) { //MACRO
-			handleMacro();
+			if (!handleMacro()) return failedEdit();
 		}
 		return -1; //consume event
 	}
@@ -577,6 +582,7 @@ LRESULT CALLBACK keyboardHookProcess(int nCode, WPARAM wParam, LPARAM lParam) {
 }
 
 LRESULT CALLBACK mouseHookProcess(int nCode, WPARAM wParam, LPARAM lParam) {
+	if (nCode < 0) return CallNextHookEx(hMouseHook, nCode, wParam, lParam);
 	mouseData = (MSLLHOOKSTRUCT *)lParam;
 	switch (wParam) {
 	case WM_LBUTTONDOWN:
@@ -604,6 +610,11 @@ VOID CALLBACK winEventProcCallback(HWINEVENTHOOK hWinEventHook, DWORD dwEvent, H
 	//smart switch key
 	if (vUseSmartSwitchKey || vRememberCode) {
 		string& exe = OpenKeyHelper::getFrontMostAppExecuteName();
+		if (exe == "UnknownProgram") {
+			_syncKey.clear();
+			startNewSession();
+			return;
+		}
 		if (exe.compare("explorer.exe") == 0) //dont apply with windows explorer
 			return;
 		_languageTemp = getAppInputMethodStatus(exe, vLanguage | (vCodeTable << 1));

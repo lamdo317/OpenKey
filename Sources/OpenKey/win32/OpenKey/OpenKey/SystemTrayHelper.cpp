@@ -51,6 +51,20 @@ static HMENU popupMenu;
 static HMENU otherCode;
 
 static NOTIFYICONDATA nid;
+static constexpr UINT_PTR trayRetry = 1;
+static unsigned retries = 0;
+
+static void addTrayIcon() {
+	if (Shell_NotifyIcon(NIM_ADD, &nid)) {
+		KillTimer(nid.hWnd, trayRetry);
+		retries = 0;
+	} else if (++retries >= 5 || !SetTimer(nid.hWnd, trayRetry, 1000, nullptr)) {
+		KillTimer(nid.hWnd, trayRetry);
+		retries = 0;
+		// Keep controls reachable even if Explorer cannot display the icon.
+		PostMessageW(nid.hWnd, WM_USER + 2019, 0, 0);
+	}
+}
 
 map<UINT, LPCTSTR> menuData = {
 	{POPUP_VIET_ON_OFF, _T("Bật Tiếng Việt")},
@@ -77,6 +91,13 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam) 
 	static UINT taskbarCreated;
 
 	switch (message) {
+	case WM_TIMER:
+		if (wParam == trayRetry) addTrayIcon();
+		break;
+	case WM_SETTINGS_SAVE_FAILED:
+		MessageBoxW(hWnd, (L"Không thể lưu cài đặt OpenKey. Mã lỗi Windows: " + std::to_wstring(wParam)).c_str(),
+			L"OpenKey", MB_OK | MB_ICONWARNING);
+		break;
 	case WM_CREATE:
 		taskbarCreated = RegisterWindowMessage(_T("TaskbarCreated"));
 		break;
@@ -165,8 +186,8 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam) 
 	break;
 	default:
 		// if the taskbar is restarted, add the system tray icon again
-		if (message == taskbarCreated) {
-			Shell_NotifyIcon(NIM_ADD, &nid);
+		if (taskbarCreated && message == taskbarCreated) {
+			addTrayIcon();
 		}
 		return DefWindowProc(hWnd, message, wParam, lParam);
 	}
@@ -313,22 +334,9 @@ void SystemTrayHelper::updateData() {
 	ModifyMenu(popupMenu, POPUP_QUICK_CONVERT, MF_BYCOMMAND | MF_UNCHECKED, POPUP_QUICK_CONVERT, hotKeyString.c_str());
 }
 
-static HINSTANCE ins;
-static int recreateCount = 0;
-
-void SystemTrayHelper::_createSystemTrayIcon(const HINSTANCE& hIns) {
-	HWND hWnd = createFakeWindow(ins);
-	
-	if (hWnd == NULL) { //Use timer to create
-		if (recreateCount >= 5) {
-			PostQuitMessage(0);
-			return;
-		}
-		ins = hIns;
-		SetTimer(NULL, 0, 1000 * 3, (TIMERPROC)&WaitToCreateFakeWindow);
-		++recreateCount;
-		return;
-	}
+bool SystemTrayHelper::createSystemTrayIcon(const HINSTANCE& hIns) {
+	HWND hWnd = createFakeWindow(hIns);
+	if (!hWnd) return false;
 	createPopupMenu();
 
 	//create system tray
@@ -338,27 +346,11 @@ void SystemTrayHelper::_createSystemTrayIcon(const HINSTANCE& hIns) {
 	nid.uVersion = NOTIFYICON_VERSION;
 	nid.uCallbackMessage = WM_TRAYMESSAGE;
 	loadTrayIcon();
-	LoadString(ins, IDS_APP_TITLE, nid.szTip, 128);
+	LoadString(hIns, IDS_APP_TITLE, nid.szTip, 128);
 	nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
 
-	// Shell_NotifyIcon may fail if the system tray icon is not fully initialized
-	const int maxRetries = 5;
-	for (int attempt = 0; attempt < maxRetries; ++attempt) {
-		if (Shell_NotifyIcon(NIM_ADD, &nid)) {
-			break;
-		}
-		Sleep(1000);
-	}
-}
-
-
-void CALLBACK SystemTrayHelper::WaitToCreateFakeWindow(HWND hwnd, UINT uMsg, UINT timerId, DWORD dwTime) {
-	_createSystemTrayIcon(ins);
-	KillTimer(0, timerId);
-}
-
-void SystemTrayHelper::createSystemTrayIcon(const HINSTANCE& hIns) {
-	_createSystemTrayIcon(hIns);
+	addTrayIcon();
+	return true;
 }
 
 HWND SystemTrayHelper::getWindow() {
@@ -366,5 +358,6 @@ HWND SystemTrayHelper::getWindow() {
 }
 
 void SystemTrayHelper::removeSystemTray() {
+	KillTimer(nid.hWnd, trayRetry);
 	Shell_NotifyIcon(NIM_DELETE, &nid);
 }

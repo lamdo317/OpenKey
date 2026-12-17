@@ -13,6 +13,31 @@ static bool blockOpen = false;
 static int openCount = 0;
 static int changeOnOpen = -1;
 static DWORD clipboardSequence = 1;
+static int acceptedInputs = -1;
+static std::wstring startupValue;
+static bool denyRegistry = false;
+static bool copyDuringEdit = false;
+static LSTATUS mockRegSetKeyValue(HKEY, LPCWSTR, LPCWSTR, DWORD type, const void* data, DWORD bytes) {
+    if (denyRegistry) return ERROR_ACCESS_DENIED;
+    if (type != REG_SZ || bytes < sizeof(wchar_t)) std::abort();
+    startupValue.assign(static_cast<const wchar_t*>(data), bytes / sizeof(wchar_t) - 1);
+    return ERROR_SUCCESS;
+}
+static LSTATUS mockRegDeleteKeyValue(HKEY, LPCWSTR, LPCWSTR) {
+    if (denyRegistry) return ERROR_ACCESS_DENIED;
+    if (startupValue.empty()) return ERROR_FILE_NOT_FOUND;
+    startupValue.clear();
+    return ERROR_SUCCESS;
+}
+static LSTATUS mockRegGetValue(HKEY, LPCWSTR, LPCWSTR, DWORD, LPDWORD, PVOID data, LPDWORD bytes) {
+    if (denyRegistry) return ERROR_ACCESS_DENIED;
+    if (startupValue.empty()) return ERROR_FILE_NOT_FOUND;
+    DWORD required = (DWORD)(startupValue.size() + 1) * sizeof(wchar_t);
+    if (data && *bytes < required) return ERROR_MORE_DATA;
+    if (data) memcpy(data, startupValue.c_str(), required);
+    *bytes = required;
+    return ERROR_SUCCESS;
+}
 static UINT failWrite = 0;
 static std::vector<KEYBDINPUT> sentKeys;
 
@@ -56,11 +81,23 @@ static BOOL mockIsClipboardFormatAvailable(UINT format) {
 static DWORD mockGetClipboardSequenceNumber() { return clipboardSequence; }
 static UINT mockSendInput(UINT size, LPINPUT inputs, int inputSize) {
     if (inputSize != sizeof(INPUT)) std::abort();
+    if (copyDuringEdit) {
+        ++clipboardSequence;
+        copyDuringEdit = false;
+    }
+    if (acceptedInputs >= 0) {
+        size = (std::min)(size, (UINT)acceptedInputs);
+        acceptedInputs -= size;
+    }
     for (UINT i = 0; i < size; ++i) sentKeys.push_back(inputs[i].ki);
     return size;
 }
 
 // Exercise the real clipboard and typing code without changing the runner's desktop.
+#define RegSetKeyValueW mockRegSetKeyValue
+#define RegDeleteKeyValueW mockRegDeleteKeyValue
+#define RegGetValueW mockRegGetValue
+#define CountClipboardFormats() ((int)testClipboard.size())
 #define OpenClipboard mockOpenClipboard
 #define CloseClipboard mockCloseClipboard
 #define EmptyClipboard mockEmptyClipboard
@@ -199,10 +236,45 @@ int main() {
     require(!pasted && clipboardText<wchar_t>(CF_UNICODETEXT) == L"original" &&
         sentKeys.size() == 8 && _syncKey == vector<Uint16>{2, 1}, "busy clipboard falls back to direct macro typing");
 
+    sentKeys.clear();
+    seedClipboard(L"copied", "formatted");
+    handleMacro();
+    require(clipboardText<wchar_t>(CF_UNICODETEXT) == L"copied" &&
+        clipboardText<char>(CF_HTML) == "formatted" && sentKeys.size() == 8,
+        "typing leaves copied text and HTML intact");
+    for (UINT format : {CF_DIB, CF_HDROP, CF_PRIVATEFIRST}) {
+        {
+            const Clipboard clipboard(nid.hWnd);
+            mockEmptyClipboard();
+            testClipboard[format] = GlobalAlloc(GMEM_MOVEABLE, 16);
+        }
+        DWORD before = clipboardSequence;
+        handleMacro();
+        require(clipboardSequence == before && testClipboard.count(format), "non-text clipboard untouched");
+    }
+    {
+        const Clipboard clipboard(nid.hWnd);
+        mockEmptyClipboard();
+    }
+    require(OpenKeyHelper::setClipboardText(L"original"), "empty clipboard available for typing");
     failWrite = CF_UNICODETEXT;
     require(!OpenKeyHelper::setClipboardText(L"replacement") &&
         clipboardText<wchar_t>(CF_UNICODETEXT) == L"original", "failed typing write restores copied text");
 
+    copyDuringEdit = true;
+    sentKeys.clear();
+    require(handleMacro() && std::none_of(sentKeys.begin(), sentKeys.end(),
+        [](const KEYBDINPUT& event) { return event.wVk == VK_INSERT; }),
+        "new clipboard sequence during edit cancels paste");
+    seedClipboard(L"copied");
+    for (int limit : {0, 1, 2}) {
+        acceptedInputs = limit;
+        sentKeys.clear();
+        _syncKey.assign(1, 1);
+        require(!handleMacro() && sentKeys.size() == limit && _syncKey.empty(),
+            "blocked or partial input stops the edit and resets character lengths");
+    }
+    acceptedInputs = -1;
     seedClipboard(L"OpenKey NASA \u0110\u1eae");
     require(OpenKeyHelper::quickConvert() &&
         clipboardText<wchar_t>(CF_UNICODETEXT) == L"OpenKey NASA \u0110\u1eae", "default case preservation");
@@ -238,5 +310,20 @@ int main() {
         mockEmptyClipboard();
     }
     require(!OpenKeyHelper::quickConvert() && testClipboard.empty() && !clipboardOpen, "empty clipboard is a no-op");
+    startupValue = L"\"C:\\Old\\OpenKey64.exe\"";
+    require(!OpenKeyHelper::isRunOnStartupRegistered(), "obsolete startup path rejected");
+    startupValue = L"\"" + OpenKeyHelper::getFullPath() + L"\"";
+    require(OpenKeyHelper::isRunOnStartupRegistered(), "current startup command recognized");
+    startupValue += L" --restart-after=1";
+    require(!OpenKeyHelper::isRunOnStartupRegistered(), "unexpected startup arguments rejected");
+    require(OpenKeyHelper::setRunOnStartup(true) && OpenKeyHelper::isRunOnStartupRegistered(),
+        "enabling startup replaces stale registration");
+    denyRegistry = true;
+    require(!OpenKeyHelper::setRunOnStartup(false) && !OpenKeyHelper::setRunOnStartup(true) &&
+        OpenKeyHelper::getRegInt(L"test", 17) == 17 && OpenKeyHelper::getRegBinary(L"test").empty(),
+        "registry access errors return defaults and report failed startup changes");
+    denyRegistry = false;
+    require(OpenKeyHelper::setRunOnStartup(false) && OpenKeyHelper::setRunOnStartup(false) &&
+        !OpenKeyHelper::isRunOnStartupRegistered(), "disabling startup is idempotent");
     testMacroImport();
 }

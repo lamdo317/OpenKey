@@ -461,7 +461,7 @@ BEGIN
     IDS_STRING_RESTORE_IF_WRONG_SPELLING 
                             "Từ nào sai Tiếng Việt thì tự động phục hồi lại những phím đã gõ"
     IDS_STRING_USE_CLIPBOARD 
-                            "Nếu có ứng dụng nào không thể gõ Tiếng Việt, hãy bật tính năng này lên. Bình thường thì không nên dùng tính năng này."
+                            "Dùng Clipboard khi trống hoặc còn chứa dữ liệu do bộ gõ tạo. Nếu bạn đã sao chép nội dung khác, OpenKey sẽ gửi từng phím để giữ nội dung đó."
     IDS_STRING_ALLOW_ZWFJ   "Vẫn cho phép dùng các chữ z w f j làm phụ âm khi có bật tính năng kiểm tra chính tả"
     IDS_STRING_TEMP_OFF_SPELLING 
                             "Tạm tắt kiểm tra chính tả khi gõ một từ nào đó như từ Đắk Lắk, Krông,... Kiểm tra chính tả sẽ phục hồi trở lại cho từ tiếp theo"
