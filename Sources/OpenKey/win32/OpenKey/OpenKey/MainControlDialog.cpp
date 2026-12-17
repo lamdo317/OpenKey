@@ -392,11 +392,8 @@ void MainControlDialog::onComboBoxSelected(const HWND& hCombobox, const int& com
         APP_SET_DATA(vInputType, (int)SendMessage(hCombobox, CB_GETCURSEL, 0, 0));
     }
     else if (hCombobox == comboBoxTableCode) {
-        APP_SET_DATA(vCodeTable, (int)SendMessage(hCombobox, CB_GETCURSEL, 0, 0));
-        if (vRememberCode) {
-            setAppInputMethodStatus(OpenKeyHelper::getFrontMostAppExecuteName(), vLanguage | (vCodeTable << 1));
-            saveSmartSwitchKeyData();
-        }
+        //same path as the tray menu: saves, remembers per app, converts macros
+        AppDelegate::getInstance()->onTableCode((int)SendMessage(hCombobox, CB_GETCURSEL, 0, 0));
     }
     SystemTrayHelper::updateData();
 }

@@ -17,8 +17,10 @@ static int acceptedInputs = -1;
 static std::wstring startupValue;
 static bool denyRegistry = false;
 static bool copyDuringEdit = false;
-static LSTATUS mockRegSetKeyValue(HKEY, LPCWSTR, LPCWSTR, DWORD type, const void* data, DWORD bytes) {
+static LSTATUS mockRegSetKeyValue(HKEY, LPCWSTR subKey, LPCWSTR, DWORD type, const void* data, DWORD bytes) {
     if (denyRegistry) return ERROR_ACCESS_DENIED;
+    // Settings writes (APP_SET_DATA, smart switch data) are accepted and ignored.
+    if (wcscmp(subKey, L"Software\\Microsoft\\Windows\\CurrentVersion\\Run") != 0) return ERROR_SUCCESS;
     if (type != REG_SZ || bytes < sizeof(wchar_t)) std::abort();
     startupValue.assign(static_cast<const wchar_t*>(data), bytes / sizeof(wchar_t) - 1);
     return ERROR_SUCCESS;
@@ -93,6 +95,29 @@ static UINT mockSendInput(UINT size, LPINPUT inputs, int inputSize) {
     return size;
 }
 
+// Keep the keyboard hook away from real windows and the runner's key state.
+static HWND imeWindow = nullptr;
+static LRESULT imeOpenStatus = -1; // -1: the IME window times out
+static int imeQueries = 0;
+static UINT imeFlags = 0, imeTimeout = 0;
+static std::vector<UINT> postedMessages;
+static HWND mockImmGetDefaultIMEWnd(HWND) { return imeWindow; }
+static LRESULT mockSendMessageTimeout(HWND window, UINT message, WPARAM, LPARAM, UINT flags, UINT timeout, PDWORD_PTR result) {
+    if (!window || window != imeWindow || message != WM_IME_CONTROL || !result) std::abort();
+    ++imeQueries;
+    imeFlags = flags;
+    imeTimeout = timeout;
+    if (imeOpenStatus < 0) return 0;
+    *result = (DWORD_PTR)imeOpenStatus;
+    return 1;
+}
+static BOOL mockPostMessage(HWND window, UINT message, WPARAM, LPARAM) {
+    if (!window) return FALSE;
+    postedMessages.push_back(message);
+    return TRUE;
+}
+static SHORT mockGetKeyState(int) { return 0; }
+
 // Exercise the real clipboard and typing code without changing the runner's desktop.
 #define RegSetKeyValueW mockRegSetKeyValue
 #define RegDeleteKeyValueW mockRegDeleteKeyValue
@@ -106,9 +131,15 @@ static UINT mockSendInput(UINT size, LPINPUT inputs, int inputSize) {
 #define IsClipboardFormatAvailable mockIsClipboardFormatAvailable
 #define GetClipboardSequenceNumber mockGetClipboardSequenceNumber
 #define SendInput mockSendInput
+#define ImmGetDefaultIMEWnd mockImmGetDefaultIMEWnd
+#define SendMessageTimeoutW mockSendMessageTimeout
+#define PostMessageW mockPostMessage
+#define GetKeyState mockGetKeyState
 #include "../OpenKey/OpenKeyHelper.cpp"
 #include "../OpenKey/OpenKey.cpp"
 #include "../OpenKey/SystemTrayHelper.cpp"
+
+extern map<vector<Uint32>, MacroData> macroMap;
 
 static void require(bool condition, const char* title) {
     if (!condition) {
@@ -153,6 +184,142 @@ static std::string htmlSample(const std::string& text) {
     return buffer + before + link + text + tail + after;
 }
 
+static bool clipboardDword(UINT format, DWORD expected) {
+    auto it = testClipboard.find(format);
+    if (it == testClipboard.end() || GlobalSize(it->second) < sizeof(DWORD)) return false;
+    const DWORD* value = static_cast<const DWORD*>(GlobalLock(it->second));
+    const bool matches = value && *value == expected;
+    GlobalUnlock(it->second);
+    return matches;
+}
+
+static bool hasHistoryExclusion() {
+    auto monitor = testClipboard.find(CF_EXCLUDE_MONITOR);
+    return monitor != testClipboard.end() && GlobalSize(monitor->second) != 0 &&
+        clipboardDword(CF_CAN_INCLUDE_IN_HISTORY, 0) && clipboardDword(CF_CAN_UPLOAD_TO_CLOUD, 0);
+}
+
+static bool lacksHistoryExclusion() {
+    return !testClipboard.count(CF_EXCLUDE_MONITOR) && !testClipboard.count(CF_CAN_INCLUDE_IN_HISTORY) &&
+        !testClipboard.count(CF_CAN_UPLOAD_TO_CLOUD);
+}
+
+static LRESULT hookKey(DWORD vk, bool down) {
+    KBDLLHOOKSTRUCT key{};
+    key.vkCode = vk;
+    key.flags = down ? 0 : LLKHF_UP;
+    return keyboardHookProcess(HC_ACTION, down ? WM_KEYDOWN : WM_KEYUP, reinterpret_cast<LPARAM>(&key));
+}
+
+static LRESULT pressKey(DWORD vk) {
+    const LRESULT result = hookKey(vk, true);
+    hookKey(vk, false);
+    return result;
+}
+
+static size_t sentSpaces() {
+    return std::count_if(sentKeys.begin(), sentKeys.end(), [](const KEYBDINPUT& key) {
+        return !(key.dwFlags & KEYEVENTF_KEYUP) &&
+            (key.wVk == VK_SPACE || ((key.dwFlags & KEYEVENTF_UNICODE) && key.wScan == L' '));
+    });
+}
+
+static size_t sentBackspaces() {
+    return std::count_if(sentKeys.begin(), sentKeys.end(), [](const KEYBDINPUT& key) {
+        return !(key.dwFlags & KEYEVENTF_KEYUP) && key.wVk == VK_BACK;
+    });
+}
+
+// Types "okk" and the space that triggers the macro; returns the space's hook result.
+static LRESULT typeMacroTrigger() {
+    pressKey('O');
+    pressKey('K');
+    pressKey('K');
+    sentKeys.clear();
+    const LRESULT result = hookKey(VK_SPACE, true);
+    hookKey(VK_SPACE, false);
+    return result;
+}
+
+static void testKeyboardHook() {
+    pData = (vKeyHookState*)vKeyInit();
+    // OpenKeyInit is not run here; build the backspace pair the same way.
+    for (int i = 0; i < 2; ++i)
+        prepareKeyEvent(backspaceEvent[i], VK_BACK, i == 0);
+    vCodeTable = 0;
+    vSendKeyStepByStep = 1;
+    vUseMacro = 1;
+    vUseMacroInEnglishMode = 1;
+    vLanguage = 0;
+    addMacro("okk", "OpenKey");
+
+    // #4: English-mode macro consumes the trigger space it already sent.
+    imeWindow = nullptr;
+    imeQueries = 0;
+    const LRESULT expanded = typeMacroTrigger();
+    require(expanded != 0 && sentSpaces() == 1 && sentBackspaces() == 3 && imeQueries == 0,
+        "English-mode macro sends one space and consumes the original");
+
+    // #1: the IME query is bounded and a timeout counts as IME closed.
+    imeWindow = reinterpret_cast<HWND>(2);
+    imeOpenStatus = -1;
+    const LRESULT afterTimeout = typeMacroTrigger();
+    require(afterTimeout != 0 && sentSpaces() == 1 && imeQueries > 0 &&
+        imeFlags == (SMTO_ABORTIFHUNG | SMTO_BLOCK) && imeTimeout == 20,
+        "hung IME window times out and typing continues");
+    imeOpenStatus = 1;
+    sentKeys.clear();
+    require(pressKey('O') == 0 && sentKeys.empty(), "open IME passes keys through");
+    imeOpenStatus = 0;
+    imeWindow = nullptr;
+
+    // #2: the convert hotkey only posts to the tray window.
+    const int savedHotKey = convertToolHotKey;
+    const int opens = openCount;
+    postedMessages.clear();
+    convertToolHotKey = 0x100 | 'Q'; // Ctrl + Q
+    hookKey(VK_LCONTROL, true);
+    const LRESULT hotKey = hookKey('Q', true);
+    hookKey('Q', false);
+    hookKey(VK_LCONTROL, false);
+    convertToolHotKey = 0x900 | 0xFE; // Ctrl + Shift, modifiers only
+    hookKey(VK_LCONTROL, true);
+    hookKey(VK_LSHIFT, true);
+    hookKey(VK_LSHIFT, false);
+    hookKey(VK_LCONTROL, false);
+    convertToolHotKey = savedHotKey;
+    require(hotKey != 0 && openCount == opens &&
+        postedMessages == std::vector<UINT>{WM_QUICK_CONVERT, WM_QUICK_CONVERT},
+        "convert hotkeys post Quick Convert instead of opening the clipboard");
+
+    convertToolDontAlertWhenCompleted = 1;
+    seedClipboard(L"ABC");
+    WndProc(nid.hWnd, WM_QUICK_CONVERT, 0, 0);
+    require(clipboardText<wchar_t>(CF_UNICODETEXT) == L"abc", "tray window runs posted Quick Convert");
+    vLanguage = 1;
+}
+
+static const std::vector<Uint32>& macroCodes(const std::string& text) {
+    for (const auto& entry : macroMap)
+        if (entry.second.macroText == text) return entry.second.macroContentCode;
+    std::abort();
+}
+
+static void testMacroCodeTable() {
+    vRememberCode = 0;
+    vCodeTable = 0;
+    addMacro("vn", "Vi\xe1\xbb\x87t Nam");
+    const auto unicode = macroCodes("vn");
+    AppDelegate::getInstance()->onTableCode(1);
+    addMacro("vn2", "Vi\xe1\xbb\x87t Nam");
+    require(vCodeTable == 1 && macroCodes("vn") == macroCodes("vn2") && macroCodes("vn") != unicode,
+        "table code switch reconverts macro content");
+    AppDelegate::getInstance()->onTableCode(0);
+    require(macroCodes("vn") == unicode, "switching back restores Unicode macro content");
+    deleteMacro("vn");
+    deleteMacro("vn2");
+}
+
 static void testMacroImport() {
     wchar_t folder[MAX_PATH], file[MAX_PATH];
     DWORD length = GetTempPathW(MAX_PATH, folder);
@@ -191,6 +358,7 @@ static void testMacroImport() {
 }
 
 int main() {
+    AppDelegate app;
     nid.hWnd = reinterpret_cast<HWND>(1);
     CF_HTML = 0xC001;
     vSupportMetroApp = 0;
@@ -256,10 +424,22 @@ int main() {
         const Clipboard clipboard(nid.hWnd);
         mockEmptyClipboard();
     }
-    require(OpenKeyHelper::setClipboardText(L"original"), "empty clipboard available for typing");
+    require(CF_EXCLUDE_MONITOR && CF_CAN_INCLUDE_IN_HISTORY && CF_CAN_UPLOAD_TO_CLOUD &&
+        CF_EXCLUDE_MONITOR != (UINT)CF_HTML && CF_CAN_INCLUDE_IN_HISTORY != (UINT)CF_HTML &&
+        CF_CAN_UPLOAD_TO_CLOUD != (UINT)CF_HTML, "clipboard history formats registered");
+    require(OpenKeyHelper::setClipboardText(L"original") && OpenKeyHelper::ownsTypingClipboard() &&
+        hasHistoryExclusion() && testClipboard.size() == 4, "typing write is excluded from clipboard history");
     failWrite = CF_UNICODETEXT;
-    require(!OpenKeyHelper::setClipboardText(L"replacement") &&
-        clipboardText<wchar_t>(CF_UNICODETEXT) == L"original", "failed typing write restores copied text");
+    require(!OpenKeyHelper::setClipboardText(L"replacement") && OpenKeyHelper::ownsTypingClipboard() &&
+        clipboardText<wchar_t>(CF_UNICODETEXT) == L"original" && hasHistoryExclusion(),
+        "failed typing write restores copied text");
+    for (UINT format : {CF_EXCLUDE_MONITOR, CF_CAN_INCLUDE_IN_HISTORY, CF_CAN_UPLOAD_TO_CLOUD}) {
+        failWrite = format;
+        require(!OpenKeyHelper::setClipboardText(L"secret") && testClipboard.empty(),
+            "failed history exclusion leaves no typing text");
+    }
+    require(OpenKeyHelper::setClipboardText(L"original") && hasHistoryExclusion(),
+        "typing recovers after a failed exclusion");
 
     copyDuringEdit = true;
     sentKeys.clear();
@@ -303,13 +483,17 @@ int main() {
     require(!OpenKeyHelper::quickConvert() && clipboardText<wchar_t>(CF_UNICODETEXT) == L"TEST",
         "Quick Convert leaves newer clipboard contents alone");
     require(OpenKeyHelper::quickConvert() && clipboardText<wchar_t>(CF_UNICODETEXT) == L"test" &&
-        clipboardText<char>(CF_HTML) == "text", "Quick Convert publishes both converted formats");
+        clipboardText<char>(CF_HTML) == "text" && lacksHistoryExclusion(),
+        "Quick Convert publishes both converted formats");
 
     {
         const Clipboard clipboard(nid.hWnd);
         mockEmptyClipboard();
     }
     require(!OpenKeyHelper::quickConvert() && testClipboard.empty() && !clipboardOpen, "empty clipboard is a no-op");
+    require(OpenKeyHelper::setClipboardText(L"ABC") && hasHistoryExclusion() && OpenKeyHelper::quickConvert() &&
+        clipboardText<wchar_t>(CF_UNICODETEXT) == L"abc" && lacksHistoryExclusion(),
+        "Quick Convert output stays eligible for clipboard history");
     startupValue = L"\"C:\\Old\\OpenKey64.exe\"";
     require(!OpenKeyHelper::isRunOnStartupRegistered(), "obsolete startup path rejected");
     startupValue = L"\"" + OpenKeyHelper::getFullPath() + L"\"";
@@ -326,4 +510,6 @@ int main() {
     require(OpenKeyHelper::setRunOnStartup(false) && OpenKeyHelper::setRunOnStartup(false) &&
         !OpenKeyHelper::isRunOnStartupRegistered(), "disabling startup is idempotent");
     testMacroImport();
+    testKeyboardHook();
+    testMacroCodeTable();
 }

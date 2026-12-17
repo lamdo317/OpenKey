@@ -15,6 +15,7 @@ redistribute your new version, it MUST be open source.
 #include "stdafx.h"
 
 constexpr UINT WM_SETTINGS_SAVE_FAILED = WM_APP + 101;
+constexpr UINT WM_QUICK_CONVERT = WM_APP + 102;
 extern int CF_RTF;
 extern int CF_HTML;
 extern int CF_OPENKEY;

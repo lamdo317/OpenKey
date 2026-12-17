@@ -35,6 +35,11 @@ static string _unknownProgram = "UnknownProgram";
 int CF_RTF = RegisterClipboardFormat(_T("Rich Text Format"));
 int CF_HTML = RegisterClipboardFormat(_T("HTML Format"));
 int CF_OPENKEY = RegisterClipboardFormat(_T("OpenKey Format"));
+// Formats that keep typed syllables out of Win+V history, Cloud Clipboard
+// and clipboard monitors. Only the typing path publishes them.
+static const UINT CF_EXCLUDE_MONITOR = RegisterClipboardFormatW(L"ExcludeClipboardContentFromMonitorProcessing");
+static const UINT CF_CAN_INCLUDE_IN_HISTORY = RegisterClipboardFormatW(L"CanIncludeInClipboardHistory");
+static const UINT CF_CAN_UPLOAD_TO_CLOUD = RegisterClipboardFormatW(L"CanUploadToCloudClipboard");
 
 // Settings can be saved from the keyboard hook. Report errors on the
 // tray window's message loop, never in a modal dialog inside the hook.
@@ -194,17 +199,20 @@ struct FreeClipboardMemory {
 
 using ClipboardMemory = unique_ptr<void, FreeClipboardMemory>;
 
-template <typename Char>
-ClipboardMemory makeClipboardText(const basic_string<Char>& text) {
-	const size_t bytes = (text.size() + 1) * sizeof(Char);
+ClipboardMemory makeClipboardData(const void* data, size_t bytes) {
 	ClipboardMemory memory(GlobalAlloc(GMEM_MOVEABLE, bytes));
 	void* output = memory ? GlobalLock(memory.get()) : nullptr;
 	if (!output)
 		return {};
 
-	memcpy(output, text.c_str(), bytes);
+	memcpy(output, data, bytes);
 	GlobalUnlock(memory.get());
 	return memory;
+}
+
+template <typename Char>
+ClipboardMemory makeClipboardText(const basic_string<Char>& text) {
+	return makeClipboardData(text.c_str(), (text.size() + 1) * sizeof(Char));
 }
 
 template <typename Char>
@@ -238,6 +246,29 @@ bool publishClipboardText(UINT format, ClipboardMemory& text) {
 	return true;
 }
 
+// Call with the clipboard open and emptied, next to the typing text.
+bool publishHistoryExclusion() {
+	const BYTE exclude = 0;
+	const DWORD disallow = 0;
+	const struct {
+		UINT format;
+		const void* data;
+		size_t bytes;
+	} formats[] = {
+		{CF_EXCLUDE_MONITOR, &exclude, sizeof(exclude)},
+		{CF_CAN_INCLUDE_IN_HISTORY, &disallow, sizeof(disallow)},
+		{CF_CAN_UPLOAD_TO_CLOUD, &disallow, sizeof(disallow)},
+	};
+	for (const auto& entry : formats) {
+		if (!entry.format)
+			return false;
+		auto memory = makeClipboardData(entry.data, entry.bytes);
+		if (!memory || !publishClipboardText(entry.format, memory))
+			return false;
+	}
+	return true;
+}
+
 }
 
 // Only reuse clipboard data written by the typing path. Quick Convert and
@@ -265,8 +296,12 @@ bool OpenKeyHelper::setClipboardText(const wstring& text) {
 			return false;
 	}
 	if (!EmptyClipboard()) return false;
-	const bool published = publishClipboardText(CF_UNICODETEXT, memory);
-	if (!published) publishClipboardText(CF_UNICODETEXT, saved);
+	// Typing text, including the restored previous text, is always published
+	// with the exclusion formats. Without them the clipboard is left empty.
+	const bool excluded = publishHistoryExclusion();
+	const bool published = excluded && publishClipboardText(CF_UNICODETEXT, memory);
+	if (!published && !(excluded && saved && publishClipboardText(CF_UNICODETEXT, saved)))
+		EmptyClipboard();
 	typingSequence = GetClipboardSequenceNumber();
 	return published && typingSequence != 0;
 }

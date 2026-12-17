@@ -187,7 +187,10 @@ void AppDelegate::onDefaultConfig() {
 	APP_SET_DATA(vLanguage, 1);
 	APP_SET_DATA(vInputType, 0);
 	vFreeMark = 0;
+	const bool tableChanged = vCodeTable != 0;
 	APP_SET_DATA(vCodeTable, 0);
+	if (tableChanged)
+		onTableCodeChange();
 	APP_SET_DATA(vCheckSpelling, 1);
 	APP_SET_DATA(vUseModernOrthography, 0);
 	APP_SET_DATA(vQuickTelex, 0);
@@ -276,7 +279,7 @@ void AppDelegate::onQuickConvert() {
 		if (!convertToolDontAlertWhenCompleted) {
 			TCHAR msg[256];
 			LoadString(hInstance, IDS_STRING_CONVERT_COMPLETED, msg, 256);
-			MessageBox(NULL, msg, _T("OpenKey"), MB_OK);
+			MessageBox(NULL, msg, _T("OpenKey"), MB_OK | MB_SETFOREGROUND);
 		}
 	}
 }
@@ -289,7 +292,10 @@ void AppDelegate::onInputType(const int & type) {
 }
 
 void AppDelegate::onTableCode(const int & code) {
+	const bool changed = vCodeTable != code;
 	APP_SET_DATA(vCodeTable, code);
+	if (changed)
+		onTableCodeChange(); //macro content is stored in the current code table
 	if (mainDialog) {
 		mainDialog->fillData();
 	}

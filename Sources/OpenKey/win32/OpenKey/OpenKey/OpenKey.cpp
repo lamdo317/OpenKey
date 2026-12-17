@@ -379,6 +379,14 @@ static bool handleMacro() {
 	return SendKeyCode(_keycode | (_flag & MASK_SHIFT ? CAPS_MASK : 0));
 }
 
+// Quick Convert opens the clipboard and may show a message box. Run it on the
+// message loop so the hook returns before LowLevelHooksTimeout.
+static void postQuickConvert() {
+	const HWND window = SystemTrayHelper::getWindow();
+	if (window)
+		PostMessageW(window, WM_QUICK_CONVERT, 0, 0);
+}
+
 static bool SetModifierMask(const Uint16& vkCode) {
 	// For caps lock case, toggling the flag isn't enough. We need to check the actual state, which should be done before each key press.
 	// Example: the caps lock state can be changed without the key being pressed, or the key toggle is made with admin privilege, making the app not able to detect the change.
@@ -428,9 +436,14 @@ LRESULT CALLBACK keyboardHookProcess(int nCode, WPARAM wParam, LPARAM lParam) {
 	};
 
 	//ignore if IME pad is open when typing Japanese/Chinese...
+	//the IME window belongs to the foreground app: never block on a hung app,
+	//or Windows removes this hook. A timeout or failure counts as IME closed.
 	HWND hWnd = GetForegroundWindow();
 	HWND hIME = ImmGetDefaultIMEWnd(hWnd);
-	LRESULT isImeON = SendMessage(hIME, WM_IME_CONTROL, IMC_GETOPENSTATUS, 0);
+	DWORD_PTR isImeON = 0;
+	if (hIME && !SendMessageTimeoutW(hIME, WM_IME_CONTROL, IMC_GETOPENSTATUS, 0,
+		SMTO_ABORTIFHUNG | SMTO_BLOCK, 20, &isImeON))
+		isImeON = 0;
 	if (isImeON) {
 		return CallNextHookEx(hKeyboardHook, nCode, wParam, lParam);
 	}
@@ -458,7 +471,7 @@ LRESULT CALLBACK keyboardHookProcess(int nCode, WPARAM wParam, LPARAM lParam) {
 				return -1;
 			}
 			if (GET_SWITCH_KEY(convertToolHotKey) == _keycode && checkHotKey(convertToolHotKey, GET_SWITCH_KEY(convertToolHotKey) != 0xFE)) {
-				AppDelegate::getInstance()->onQuickConvert();
+				postQuickConvert();
 				_hasJustUsedHotKey = true;
 				_keycode = 0;
 				return -1;
@@ -475,7 +488,7 @@ LRESULT CALLBACK keyboardHookProcess(int nCode, WPARAM wParam, LPARAM lParam) {
 				_hasJustUsedHotKey = true;
 			}
 			if (checkHotKey(convertToolHotKey, GET_SWITCH_KEY(convertToolHotKey) != 0xFE)) {
-				AppDelegate::getInstance()->onQuickConvert();
+				postQuickConvert();
 				_hasJustUsedHotKey = true;
 			}
 			//check temporarily turn off spell checking
@@ -502,7 +515,7 @@ LRESULT CALLBACK keyboardHookProcess(int nCode, WPARAM wParam, LPARAM lParam) {
 
 			if (pData->code == vReplaceMaro) { //handle macro in english mode
 				if (!handleMacro()) return failedEdit();
-				return NULL;
+				return -1; //handleMacro already sent the trigger key
 			}
 		}
 		return CallNextHookEx(hKeyboardHook, nCode, wParam, lParam);

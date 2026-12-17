@@ -98,6 +98,9 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam) 
 		MessageBoxW(hWnd, (L"Không thể lưu cài đặt OpenKey. Mã lỗi Windows: " + std::to_wstring(wParam)).c_str(),
 			L"OpenKey", MB_OK | MB_ICONWARNING);
 		break;
+	case WM_QUICK_CONVERT: //posted by the convert hotkey in the keyboard hook
+		AppDelegate::getInstance()->onQuickConvert();
+		break;
 	case WM_CREATE:
 		taskbarCreated = RegisterWindowMessage(_T("TaskbarCreated"));
 		break;
