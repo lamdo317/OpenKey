@@ -585,6 +585,108 @@ static void testDesktopShortcut() {
     require(RemoveDirectoryW(folder.c_str()) != 0, "shortcut checks leave no stray files");
 }
 
+// Child modes for the instance checks: the test starts copies of itself.
+static int runChildMode() {
+    int count = 0;
+    LPWSTR* arguments = CommandLineToArgvW(GetCommandLineW(), &count);
+    const std::wstring mode = arguments && count > 1 ? arguments[1] : L"";
+    LocalFree(arguments);
+    if (mode.rfind(L"--sleep=", 0) == 0) {
+        Sleep(wcstoul(mode.c_str() + 8, nullptr, 10));
+        return 0;
+    }
+    if (mode == L"--window") { // a window of OpenKey's class, as another program might create
+        WNDCLASSEXW windowClass{ sizeof(windowClass) };
+        windowClass.lpfnWndProc = DefWindowProcW;
+        windowClass.hInstance = GetModuleHandleW(nullptr);
+        windowClass.lpszClassName = APP_CLASS;
+        if (!RegisterClassExW(&windowClass) || !CreateWindowExW(0, APP_CLASS, L"", WS_OVERLAPPEDWINDOW,
+            0, 0, 0, 0, nullptr, nullptr, windowClass.hInstance, nullptr))
+            return 2;
+        Sleep(30000); // the checks read the window without sending it messages
+        return 0;
+    }
+    return -1;
+}
+
+struct ChildProcess {
+    PROCESS_INFORMATION info{};
+    ChildProcess(const std::wstring& exe, const std::wstring& argument) {
+        std::wstring commandLine = L"\"" + exe + L"\" " + argument;
+        STARTUPINFOW startup{ sizeof(startup) };
+        if (!CreateProcessW(exe.c_str(), &commandLine[0], nullptr, nullptr, FALSE, 0, nullptr, nullptr, &startup, &info))
+            std::abort();
+    }
+    ~ChildProcess() {
+        TerminateProcess(info.hProcess, 0);
+        WaitForSingleObject(info.hProcess, 5000);
+        CloseHandle(info.hProcess);
+        CloseHandle(info.hThread);
+    }
+    bool running() const { return WaitForSingleObject(info.hProcess, 0) == WAIT_TIMEOUT; }
+    HWND window() const { // its window of OpenKey's class, once created
+        for (int attempt = 0; attempt < 100; ++attempt) {
+            HWND window = nullptr;
+            while ((window = FindWindowExW(nullptr, window, APP_CLASS, nullptr)) != nullptr) {
+                DWORD processId = 0;
+                GetWindowThreadProcessId(window, &processId);
+                if (processId == info.dwProcessId) return window;
+            }
+            Sleep(50);
+        }
+        std::abort();
+    }
+};
+
+// HARD-03: another program using OpenKey's window class or a reused PID must
+// neither stop OpenKey from starting nor make a restart wait for it.
+static void testInstanceChecks() {
+    wchar_t temp[MAX_PATH];
+    const DWORD length = GetTempPathW(MAX_PATH, temp);
+    require(length && length < MAX_PATH, "find the temporary folder for the instance checks");
+    const std::wstring folder = std::wstring(temp) + L"oki " + std::to_wstring(GetCurrentProcessId());
+    CreateDirectoryW(folder.c_str(), nullptr);
+    const std::wstring self = OpenKeyHelper::getFullPath();
+    const std::wstring openKey = folder + L"\\OpenKey64.exe", other = folder + L"\\Other.exe";
+    require(!self.empty() && CopyFileW(self.c_str(), openKey.c_str(), FALSE) && CopyFileW(self.c_str(), other.c_str(), FALSE),
+        "copy the test executable for the instance checks");
+    {
+        const ChildProcess named(openKey, L"--window"), renamed(self, L"--window"), unrelated(other, L"--window");
+        require(OpenKeyHelper::isRunningInstanceWindow(named.window()), "a window of OpenKey64.exe is a running instance");
+        require(OpenKeyHelper::isRunningInstanceWindow(renamed.window()),
+            "a window of an executable with this one's name is a running instance");
+        require(!OpenKeyHelper::isRunningInstanceWindow(unrelated.window()),
+            "another program's window of OpenKey's class is not a running instance");
+        require(OpenKeyHelper::findRunningInstance(0) != nullptr, "the search finds the running instance");
+    }
+    {
+        const ChildProcess starting(openKey, L"--window");
+        require(OpenKeyHelper::findRunningInstance(5000) != nullptr, "the search waits for an instance that is starting");
+    }
+    {
+        const ChildProcess exiting(self, L"--sleep=300");
+        require(OpenKeyHelper::waitForPreviousInstance(exiting.info.dwProcessId, 10000) && !exiting.running(),
+            "a restart waits for the previous instance to exit");
+    }
+    {
+        const ChildProcess hung(self, L"--sleep=30000");
+        require(!OpenKeyHelper::waitForPreviousInstance(hung.info.dwProcessId, 200) && hung.running(),
+            "a restart reports a previous instance that does not exit");
+    }
+    {
+        // Same name and contents, different file: the PID was reused by another program.
+        const ChildProcess reused(other, L"--sleep=30000");
+        const ULONGLONG start = GetTickCount64();
+        require(OpenKeyHelper::waitForPreviousInstance(reused.info.dwProcessId, 10000) &&
+            GetTickCount64() - start < 5000 && reused.running(),
+            "a restart does not wait for another program that has the PID");
+    }
+    require(OpenKeyHelper::waitForPreviousInstance(0x7FFFFFFC, 10000), "a restart continues when the PID is gone");
+    DeleteFileW(openKey.c_str());
+    DeleteFileW(other.c_str());
+    require(RemoveDirectoryW(folder.c_str()) != 0, "instance checks leave no stray files");
+}
+
 static void setRegistryInt(const wchar_t* name, DWORD value) {
     const BYTE* begin = reinterpret_cast<const BYTE*>(&value);
     registryValues[name].assign(begin, begin + sizeof(value));
@@ -765,6 +867,9 @@ static void testElevatedMode() {
 }
 
 int main() {
+    const int childResult = runChildMode();
+    if (childResult >= 0)
+        return childResult;
     AppDelegate app;
     // Decide elevation here so an elevated test shell runs the normal-mode checks too.
     elevationState = 0;
@@ -970,5 +1075,6 @@ int main() {
     testForegroundReset();
     testPasswordField();
     testDesktopShortcut();
+    testInstanceChecks();
     testElevatedMode(); // reloads settings, so it runs last
 }

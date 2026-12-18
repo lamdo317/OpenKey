@@ -131,6 +131,86 @@ wstring OpenKeyHelper::getFullPath() {
 	return wstring(path, length);
 }
 
+static wstring processImagePath(HANDLE process) {
+	wstring path(32768, L'\0');
+	DWORD length = (DWORD)path.size();
+	if (!QueryFullProcessImageNameW(process, 0, &path[0], &length))
+		return {};
+	path.resize(length);
+	return path;
+}
+
+static wstring fileNameOf(const wstring& path) {
+	const size_t separator = path.find_last_of(L"\\/");
+	return separator == wstring::npos ? path : path.substr(separator + 1);
+}
+
+// Same file by volume and file index, whatever path or casing names it.
+static bool isSameFile(const wstring& first, const wstring& second) {
+	BY_HANDLE_FILE_INFORMATION info[2]{};
+	const wstring* paths[2] = { &first, &second };
+	for (int i = 0; i < 2; i++) {
+		if (paths[i]->empty())
+			return false;
+		const HANDLE file = CreateFileW(paths[i]->c_str(), FILE_READ_ATTRIBUTES,
+			FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+		if (file == INVALID_HANDLE_VALUE)
+			return false;
+		const BOOL ok = GetFileInformationByHandle(file, &info[i]);
+		CloseHandle(file);
+		if (!ok)
+			return false;
+	}
+	return info[0].dwVolumeSerialNumber == info[1].dwVolumeSerialNumber &&
+		info[0].nFileIndexHigh == info[1].nFileIndexHigh && info[0].nFileIndexLow == info[1].nFileIndexLow;
+}
+
+static bool isOpenKeyProcess(DWORD processId) {
+	const HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, processId);
+	if (!process)
+		return false;
+	const wstring name = fileNameOf(processImagePath(process));
+	CloseHandle(process);
+	const wstring ownName = fileNameOf(OpenKeyHelper::getFullPath());
+	return !name.empty() && (_wcsicmp(name.c_str(), L"OpenKey32.exe") == 0 ||
+		_wcsicmp(name.c_str(), L"OpenKey64.exe") == 0 || _wcsicmp(name.c_str(), ownName.c_str()) == 0);
+}
+
+bool OpenKeyHelper::isRunningInstanceWindow(HWND window) {
+	DWORD processId = 0;
+	GetWindowThreadProcessId(window, &processId);
+	return processId != 0 && processId != GetCurrentProcessId() && isOpenKeyProcess(processId);
+}
+
+HWND OpenKeyHelper::findRunningInstance(DWORD waitMilliseconds) {
+	const ULONGLONG deadline = GetTickCount64() + waitMilliseconds;
+	for (;;) {
+		HWND window = nullptr;
+		while ((window = FindWindowExW(nullptr, window, APP_CLASS, nullptr)) != nullptr) {
+			if (isRunningInstanceWindow(window))
+				return window;
+		}
+		if (GetTickCount64() >= deadline)
+			return nullptr;
+		Sleep(100);
+	}
+}
+
+bool OpenKeyHelper::waitForPreviousInstance(DWORD processId, DWORD timeoutMilliseconds) {
+	const HANDLE previous = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, processId);
+	if (!previous) {
+		// Exited, or a process this user cannot open, which OpenKey did not start.
+		const DWORD error = GetLastError();
+		return error == ERROR_INVALID_PARAMETER || error == ERROR_ACCESS_DENIED;
+	}
+	bool exited = true;
+	// The PID may have been reused after OpenKey exited.
+	if (isSameFile(processImagePath(previous), getFullPath()))
+		exited = WaitForSingleObject(previous, timeoutMilliseconds) == WAIT_OBJECT_0;
+	CloseHandle(previous);
+	return exited;
+}
+
 bool OpenKeyHelper::isRunOnStartupRegistered() {
 	const wstring path = getFullPath();
 	if (path.empty()) return false;

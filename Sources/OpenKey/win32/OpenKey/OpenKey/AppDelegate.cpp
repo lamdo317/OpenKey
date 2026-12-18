@@ -81,22 +81,12 @@ static DWORD getRestartProcessId(const wchar_t* commandLine) {
 	return errno == 0 && *end == L'\0' ? processId : 0;
 }
 
-static bool waitForPreviousInstance(DWORD processId) {
-	const HANDLE previous = OpenProcess(SYNCHRONIZE, FALSE, processId);
-	if (!previous)
-		return GetLastError() == ERROR_INVALID_PARAMETER; // The previous process already exited.
-
-	const DWORD result = WaitForSingleObject(previous, 10000);
-	CloseHandle(previous);
-	return result == WAIT_OBJECT_0;
-}
-
 int AppDelegate::run(HINSTANCE hInstance, const wchar_t* commandLine) {
 	this->hInstance = hInstance;
 
 	const DWORD restartProcessId = getRestartProcessId(commandLine);
 	// Wait before the single-instance check so the tray window from the old process is gone.
-	if (restartProcessId != 0 && !waitForPreviousInstance(restartProcessId)) {
+	if (restartProcessId != 0 && !OpenKeyHelper::waitForPreviousInstance(restartProcessId, 10000)) {
 		MessageBox(nullptr, L"Không thể chờ phiên bản OpenKey trước thoát.", L"OpenKey", MB_OK | MB_ICONERROR);
 		return 1;
 	}
@@ -106,14 +96,23 @@ int AppDelegate::run(HINSTANCE hInstance, const wchar_t* commandLine) {
 	HANDLE mutex = CreateMutexW(nullptr, FALSE, L"Local\\OpenKeyVietnameseInputMethod");
 	const DWORD status = GetLastError();
 	std::unique_ptr<void, decltype(&CloseHandle)> instance(mutex, CloseHandle);
-	HWND previousInstance = FindWindow(APP_CLASS, nullptr);
-	if (previousInstance || status == ERROR_ALREADY_EXISTS) {
-		if (previousInstance && !PostMessageW(previousInstance, WM_USER + 2019, 0, 0))
+	// Opening can fail with access denied, instead of ERROR_ALREADY_EXISTS, when an elevated
+	// OpenKey created the mutex.
+	const bool nameTaken = !mutex || status == ERROR_ALREADY_EXISTS;
+	// Only a window whose process runs OpenKey counts as a running instance. While
+	// the name is taken, wait briefly: a simultaneous launch may still be starting.
+	if (const HWND running = OpenKeyHelper::findRunningInstance(nameTaken ? 3000 : 0)) {
+		if (!PostMessageW(running, WM_USER + 2019, 0, 0))
 			MessageBeep(MB_ICONWARNING);
 		return 0;
 	}
 	if (!mutex) {
 		MessageBoxW(nullptr, L"Không thể kiểm tra phiên bản OpenKey đang chạy.", L"OpenKey", MB_ICONERROR);
+		return 1;
+	}
+	if (nameTaken) {
+		MessageBoxW(nullptr, L"OpenKey không thể khởi động vì một chương trình khác đang dùng tên của OpenKey.",
+			L"OpenKey", MB_ICONERROR);
 		return 1;
 	}
 

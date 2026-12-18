@@ -36,6 +36,17 @@ public:
 
 	static wstring getFullPath();
 
+	// The tray window of another running OpenKey: a window of OpenKey's class whose
+	// process runs OpenKey32.exe, OpenKey64.exe or an executable of this one's name.
+	// Polls for up to waitMilliseconds so a simultaneous launch can finish starting.
+	// Null when there is none, including windows of other programs using the name.
+	static HWND findRunningInstance(DWORD waitMilliseconds);
+	static bool isRunningInstanceWindow(HWND window);
+	// For a restart: waits for processId to exit, but only when it runs this same
+	// executable file. A PID that exited, or that now belongs to another program,
+	// returns true at once. False when OpenKey is still running after the timeout.
+	static bool waitForPreviousInstance(DWORD processId, DWORD timeoutMilliseconds);
+
 	static bool isRunOnStartupRegistered();
 	static bool setRunOnStartup(bool enabled);
 	// Elevated OpenKey types directly, ignores macros and refuses clipboard,
