@@ -356,6 +356,38 @@ static const std::vector<Uint32>& macroCodes(const std::string& text) {
     std::abort();
 }
 
+static bool sentUnicode(wchar_t character);
+
+static size_t sentKeyDowns(WORD vk) {
+    return std::count_if(sentKeys.begin(), sentKeys.end(), [vk](const KEYBDINPUT& key) {
+        return !(key.dwFlags & (KEYEVENTF_KEYUP | KEYEVENTF_UNICODE)) && key.wVk == vk;
+    });
+}
+
+// SEC-09: line breaks the editor allows are typed as Enter, never as raw control characters.
+static void testMacroLineBreaks() {
+    vLanguage = 0;
+    vSendKeyStepByStep = 1;
+    require(addMacro("okk", "A\r\nB\tC"), "editor accepts a line break and a tab in an expansion");
+    typeMacroTrigger();
+    require(sentKeyDowns(VK_RETURN) == 1 && !sentUnicode(L'\r') && !sentUnicode(L'\n') && sentUnicode(L'\t'),
+        "a macro line break is typed as one Enter");
+
+    // Clipboard typing pastes CRLF, which is still one caret position.
+    {
+        const Clipboard clipboard(nid.hWnd); // typing only writes over an empty or OpenKey clipboard
+        mockEmptyClipboard();
+    }
+    vCodeTable = 2;
+    vector<Uint16> lengths;
+    pData->macroData = macroCodes("okk");
+    require(PrepareClipboardText(true, lengths) && clipboardText<wchar_t>(CF_UNICODETEXT) == L"A\r\nB\tC" &&
+        lengths == vector<Uint16>(5, 1), "a macro line break is pasted as CRLF");
+    vCodeTable = 0;
+    vLanguage = 1;
+    addMacro("okk", "OpenKey");
+}
+
 static void testMacroCodeTable() {
     vRememberCode = 0;
     vCodeTable = 0;
@@ -405,7 +437,38 @@ static void testMacroImport() {
     require(hasMacro("old") && hasMacro("new"), "valid append retains previous entries");
     load(header + "only:value\r\n");
     require(hasMacro("only") && !hasMacro("old") && !hasMacro("new"), "valid replacement commits");
+
+    // SEC-09: a line is one macro, so control characters inside it are rejected.
+    const auto kept = snapshot();
+    load(header + "cr:a\rb\r\n", true);
+    load(header + "esc:\x1b[31m\r\n", true);
+    load(header + "c1:\xc2\x9b" "31m\r\n", true);
+    load(header + "t\tb:value\r\n", true);
+    load(header + "ok:value\r\nbell:\x07\r\n", true);
+    require(snapshot() == kept, "imports with control characters or embedded carriage returns change nothing");
+    load(header + "tab:a\tb\r\nlf:unix\n", true);
+    require(hasMacro("only") && hasMacro("tab") && hasMacro("lf"), "tabs in expansions and LF line endings import");
     DeleteFileW(file);
+}
+
+static void testMacroExport() {
+    wchar_t temp[MAX_PATH];
+    const DWORD length = GetTempPathW(MAX_PATH, temp);
+    require(length && length < MAX_PATH, "find the temporary folder");
+    const std::wstring folder = std::wstring(temp) + L"okm Vi\u1ec7t";
+    CreateDirectoryW(folder.c_str(), nullptr);
+    const std::wstring file = folder + L"\\macros.txt";
+    initMacroMap(nullptr, 0);
+    addMacro("one", "single line");
+    addMacro("sig", "Line 1\r\nLine 2");
+    require(saveToFile(wideStringToUtf8(file)) == 1, "export leaves out the multi-line macro and reports it");
+    require(readFromFile(wideStringToUtf8(file), false) && hasMacro("one") && !hasMacro("sig"),
+        "export to a non-ASCII folder imports again");
+    require(saveToFile(wideStringToUtf8(folder + L"\\missing\\macros.txt")) == -1,
+        "export reports a file it cannot write");
+    DeleteFileW(file.c_str());
+    RemoveDirectoryW(folder.c_str());
+    initMacroMap(nullptr, 0);
 }
 
 static void setRegistryInt(const wchar_t* name, DWORD value) {
@@ -707,7 +770,9 @@ int main() {
     require(OpenKeyHelper::setRunOnStartup(false) && OpenKeyHelper::setRunOnStartup(false) &&
         !OpenKeyHelper::isRunOnStartupRegistered(), "disabling startup is idempotent");
     testMacroImport();
+    testMacroExport();
     testKeyboardHook();
+    testMacroLineBreaks();
     testMacroCodeTable();
     testElevatedMode(); // reloads settings, so it runs last
 }

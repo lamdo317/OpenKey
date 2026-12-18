@@ -246,7 +246,11 @@ static KeyText GetKeyText(Uint32 data) {
 	return {code, 0};
 }
 
+// A line break in a macro expansion is typed as Enter, which every target understands.
+static const Uint32 MACRO_LINE_BREAK = PURE_CHARACTER_MASK | '\n';
+
 static bool SendKeyCode(Uint32 data) {
+	if (data == MACRO_LINE_BREAK) data = KEY_ENTER;
 	const KeyText text = GetKeyText(data);
 	if (text.first == 0) {
 		prepareKeyEvent(keyEvent[0], static_cast<Uint16>(data), true);
@@ -301,6 +305,8 @@ static bool PrepareClipboardText(bool fromMacro, vector<Uint16>& lengths, Uint16
 		if (units.first == 0)
 			return false;
 
+		if (data == MACRO_LINE_BREAK)
+			text.push_back(L'\r'); // Windows text uses CRLF; it is still one caret position
 		text.push_back(units.first);
 		if (units.second != 0)
 			text.push_back(units.second);

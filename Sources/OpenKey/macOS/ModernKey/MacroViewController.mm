@@ -71,7 +71,10 @@
     string text = [[self.macroName stringValue] UTF8String];
     string content = [[self.macroContent stringValue] UTF8String];
 
-    addMacro(text, content);
+    if (!addMacro(text, content)) {
+        [self showMessage:@"Từ gõ tắt không được chứa ký tự điều khiển, và nội dung chỉ được chứa tab hoặc xuống dòng."];
+        return;
+    }
     self.macroName.stringValue = @"";
     self.macroContent.stringValue = @"";
     [self.macroName becomeFirstResponder];
@@ -97,7 +100,10 @@
         [alert setMessageText:@"Dữ liệu gõ tắt"];
         [alert setAlertStyle:NSCriticalAlertStyle];
         [alert beginSheetModalForWindow:self.view.window completionHandler:^(NSModalResponse returnCode) {
-            readFromFile(openPanel.URL.path.UTF8String, returnCode == 1000);
+            if (!readFromFile(openPanel.URL.path.UTF8String, returnCode == 1000)) {
+                [self showMessage:@"Không thể đọc tập tin gõ tắt hoặc dữ liệu không hợp lệ. Dữ liệu hiện tại được giữ nguyên."];
+                return;
+            }
             [self saveAndReload];
         }];
     }

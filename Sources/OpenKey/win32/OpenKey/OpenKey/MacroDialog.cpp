@@ -20,6 +20,16 @@ redistribute your new version, it MUST be open source.
 #define BTN_ADD_TEXT _T("+ Thêm")
 #define BTN_UPDATE_TEXT _T("+ Sửa")
 
+// Expansions store line breaks as "\n"; a multi-line edit control needs "\r\n".
+static wstring toEditText(const string& text) {
+	wstring result;
+	for (const wchar_t ch : utf8ToWideString(text)) {
+		if (ch == L'\n') result.push_back(L'\r');
+		result.push_back(ch);
+	}
+	return result;
+}
+
 MacroDialog::MacroDialog(const HINSTANCE & hInstance, const int & resourceId)
 	: BaseDialog(hInstance, resourceId)  {
 }
@@ -152,7 +162,7 @@ void MacroDialog::insertItem(const int& index, LPTSTR macroName, LPTSTR macroCon
 
 void MacroDialog::onSelectItem(const int & index) {
 	SetWindowText(hMacroName, utf8ToWideString(macroText[macroText.size() - 1 - index]).c_str());
-	SetWindowText(hMacroContent, utf8ToWideString(macroContent[macroText.size() - 1 - index]).c_str());
+	SetWindowText(hMacroContent, toEditText(macroContent[macroText.size() - 1 - index]).c_str());
 	SetWindowText(hAddButton, BTN_UPDATE_TEXT);
 }
 
@@ -169,7 +179,11 @@ void MacroDialog::onAddMacroButton() {
 		return;
 	}
 
-	addMacro(wideStringToUtf8(name), wideStringToUtf8(content));
+	if (!addMacro(wideStringToUtf8(name), wideStringToUtf8(content))) {
+		MessageBoxW(hDlg, L"Từ gõ tắt không được chứa ký tự điều khiển, và nội dung chỉ được chứa tab hoặc xuống dòng.",
+			L"Dữ liệu gõ tắt", MB_OK | MB_ICONERROR);
+		return;
+	}
 	SetWindowText(hMacroName, _T(""));
 	SetWindowText(hMacroContent, _T(""));
 	saveAndReload();
@@ -245,7 +259,14 @@ void MacroDialog::onExportMacrobutton() {
 	ofn.Flags = OFN_PATHMUSTEXIST | OFN_FILEMUSTEXIST;
 	if (GetSaveFileName(&ofn) == TRUE) {
 		wstring path = ofn.lpstrFile;
-		saveToFile(wideStringToUtf8(path));
+		const int skipped = saveToFile(wideStringToUtf8(path));
+		if (skipped < 0) {
+			MessageBoxW(hDlg, L"Không thể ghi tập tin gõ tắt.", L"Dữ liệu gõ tắt", MB_OK | MB_ICONERROR);
+		} else if (skipped > 0) {
+			const wstring message = std::to_wstring(skipped) +
+				L" gõ tắt có nhiều dòng không được xuất vì tập tin chỉ lưu mỗi gõ tắt trên một dòng.";
+			MessageBoxW(hDlg, message.c_str(), L"Dữ liệu gõ tắt", MB_OK | MB_ICONWARNING);
+		}
 	}
 }
 

@@ -48,7 +48,10 @@ bool hasMacro(const string& macroName);
 void getAllMacro(vector<vector<Uint32>>& keys, vector<string>& macroTexts, vector<string>& macroContents);
 
 /**
- * add new macro to memory
+ * add new macro to memory, or update the expansion of an existing one.
+ * Returns false and changes nothing if the text breaks the macro rules: the shortcut
+ * contains a control character, or the expansion contains one other than tab or a
+ * line break. Line breaks are stored as "\n".
  */
 bool addMacro(const string& macroText, const string& macroContent);
 
@@ -63,12 +66,14 @@ bool deleteMacro(const string& macroText);
 void onTableCodeChange();
 
 /**
- * Save all macro data to disk
+ * Save all macro data to disk. Returns the number of multi-line macros left out,
+ * because the file holds one macro per line, or -1 if the file could not be written.
  */
-void saveToFile(const string& path);
+int saveToFile(const string& path);
 
 /**
- * Load macro data from disk
+ * Load macro data from disk. Every line must pass the macro rules, with no line
+ * breaks inside an expansion; otherwise nothing changes and the result is false.
  */
 bool readFromFile(const string& path, const bool& append=true);
 

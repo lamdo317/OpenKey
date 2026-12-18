@@ -1,6 +1,8 @@
-// Boundary tests for the shared engine (SEC-11, SEC-12). Build with AddressSanitizer:
-// reads outside TypingWord or charData stop the run with a report.
+// Boundary tests for the shared engine (SEC-11, SEC-12) and macro rules (SEC-09).
+// Build with AddressSanitizer: reads outside TypingWord, charData or saved data
+// stop the run with a report.
 #include "../../../engine/Engine.h"
+#include "../../../engine/Macro.h"
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -207,12 +209,98 @@ static void quickConsonantDoubleUnitTables() {
     }
 }
 
+static std::vector<Byte> savedMacros() {
+    std::vector<Byte> bytes;
+    getMacroSaveData(bytes);
+    return bytes;
+}
+
+static std::string expansionOf(const std::string& shortcut) {
+    std::vector<std::vector<Uint32>> keys;
+    std::vector<std::string> texts, contents;
+    getAllMacro(keys, texts, contents);
+    for (size_t i = 0; i < texts.size(); i++)
+        if (texts[i] == shortcut) return contents[i];
+    return "<missing>";
+}
+
+// Appends one record in the saved macro format (count is patched by the caller).
+static void appendMacroRecord(std::vector<Byte>& data, const std::string& shortcut, const std::string& expansion) {
+    data.push_back((Byte)shortcut.size());
+    data.insert(data.end(), shortcut.begin(), shortcut.end());
+    data.push_back((Byte)expansion.size());
+    data.push_back((Byte)(expansion.size() >> 8));
+    data.insert(data.end(), expansion.begin(), expansion.end());
+}
+
+// SEC-09: shortcuts allow no control characters; expansions allow tab and line breaks
+// (stored as "\n") from the editor and saved settings.
+static void macroControlCharacters() {
+    const char* test = "macro control characters";
+    vCodeTable = 0;
+    initMacroMap(nullptr, 0);
+    if (!addMacro("vn", "Vi\xe1\xbb\x87t Nam") || !addMacro("tab", "a\tb"))
+        fail(test, "Vietnamese text or a tab in an expansion was rejected");
+    if (!addMacro("sig", "Line 1\r\nLine 2\rLine 3\nEnd") || expansionOf("sig") != "Line 1\nLine 2\nLine 3\nEnd")
+        fail(test, "line breaks were not stored as \\n: " + expansionOf("sig"));
+
+    const auto before = savedMacros();
+    const struct { const char* shortcut; const char* expansion; const char* what; } rejected[] = {
+        {"a\tb", "x", "tab in a shortcut"},
+        {"a\rb", "x", "carriage return in a shortcut"},
+        {"a\nb", "x", "line feed in a shortcut"},
+        {"a\x1b", "x", "escape in a shortcut"},
+        {"a\x7f", "x", "DEL in a shortcut"},
+        {"a\xc2\x85", "x", "C1 next-line in a shortcut"},
+        {"esc", "x\x1b[31m", "escape in an expansion"},
+        {"bel", "x\x07", "bell in an expansion"},
+        {"del", "x\x7f", "DEL in an expansion"},
+        {"csi", "x\xc2\x9b" "31m", "C1 CSI in an expansion"},
+        {"bad", "\xff", "invalid UTF-8"},
+        {"", "x", "empty shortcut"},
+        {"empty", "", "empty expansion"},
+        {"vn", "changed\x1b", "update with an escape"},
+    };
+    for (const auto& entry : rejected) {
+        if (addMacro(entry.shortcut, entry.expansion)) fail(test, std::string("accepted ") + entry.what);
+    }
+    if (savedMacros() != before || expansionOf("vn") != "Vi\xe1\xbb\x87t Nam")
+        fail(test, "a rejected macro changed the stored macros");
+
+    // Size limits of the saved format, counted after line breaks are cleaned.
+    if (!addMacro(std::string(255, 's'), "x") || addMacro(std::string(256, 's'), "x"))
+        fail(test, "shortcut limit is not 255 bytes");
+    if (!addMacro("long", std::string(65535, 'a')) || addMacro("longer", std::string(65536, 'a')))
+        fail(test, "expansion limit is not 65535 bytes");
+    if (!addMacro("crlf", std::string(32767, 'a') + "\r\n" + std::string(32767, 'a')))
+        fail(test, "a CRLF pair is not counted as one stored byte");
+
+    // Saved settings can be edited by other programs: bad records are skipped, the rest load.
+    std::vector<Byte> data(2);
+    appendMacroRecord(data, "ok", "fine");
+    appendMacroRecord(data, "esc", "x\x1b");
+    appendMacroRecord(data, "t\tb", "y");
+    appendMacroRecord(data, "win", "1\r\n2");
+    appendMacroRecord(data, "", "z");
+    data[0] = 5;
+    initMacroMap(data.data(), (int)data.size());
+    if (!hasMacro("ok") || !hasMacro("win") || hasMacro("esc") || hasMacro("t\tb") || expansionOf("win") != "1\n2")
+        fail(test, "saved records were not filtered by the macro rules");
+    data[0] = 9; // claims more records than present
+    data.pop_back();
+    initMacroMap(data.data(), (int)data.size());
+    if (!hasMacro("ok") || !hasMacro("win"))
+        fail(test, "truncated saved data lost the complete records");
+    initMacroMap(nullptr, 0);
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0); // keep failures printed before a sanitizer abort
     standaloneOnEmptyWord();
     quickConsonantNormalWords();
     quickConsonantNearCapacity();
     quickConsonantDoubleUnitTables();
+    macroControlCharacters();
     if (failures) {
         std::printf("%d engine boundary check(s) failed\n", failures);
         return 1;
