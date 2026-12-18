@@ -1,8 +1,9 @@
-// Boundary tests for the shared engine (SEC-11, SEC-12) and macro rules (SEC-09).
-// Build with AddressSanitizer: reads outside TypingWord, charData or saved data
-// stop the run with a report.
+// Boundary tests for the shared engine (SEC-11, SEC-12), macro rules (SEC-09) and
+// smart-switch records (HARD-02). Build with AddressSanitizer: reads outside
+// TypingWord, charData or saved data stop the run with a report.
 #include "../../../engine/Engine.h"
 #include "../../../engine/Macro.h"
+#include "../../../engine/SmartSwitchKey.h"
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -294,6 +295,41 @@ static void macroControlCharacters() {
     initMacroMap(nullptr, 0);
 }
 
+// HARD-02: each saved identifier has a one-byte length, so longer ones must not be written.
+static void smartSwitchRecords() {
+    const char* test = "smart switch records";
+    initSmartSwitchKey(nullptr, 0);
+    const std::string fits(255, 'a'), tooLong(256, 'b');
+    std::string multibyte; // 86 characters, 258 bytes
+    for (int i = 0; i < 86; i++) multibyte += "\xe1\xbb\xa9";
+    setAppInputMethodStatus(fits, 1);
+    setAppInputMethodStatus(tooLong, 1);
+    setAppInputMethodStatus(multibyte, 1);
+    setAppInputMethodStatus("zz.exe", 0); // sorts after the long identifier
+    if (getAppInputMethodStatus("new.exe", 1) != -1)
+        fail(test, "an unknown app was reported as remembered");
+
+    std::vector<Byte> data;
+    getSmartSwitchKeySaveData(data);
+    initSmartSwitchKey(data.data(), (int)data.size());
+    if (data.size() < 2 || data[0] != 3 || data[1] != 0)
+        fail(test, "record count includes identifiers that cannot be saved");
+    if (getAppInputMethodStatus(fits, 9) != 1)
+        fail(test, "a 255-byte identifier was not kept");
+    if (getAppInputMethodStatus("zz.exe", 9) != 0 || getAppInputMethodStatus("new.exe", 9) != 1)
+        fail(test, "records after a long identifier were misaligned");
+    if (getAppInputMethodStatus(tooLong, 9) != -1 || getAppInputMethodStatus(multibyte, 9) != -1)
+        fail(test, "an identifier over 255 bytes was saved");
+    // The current app still switches while it has focus, without being stored.
+    setAppInputMethodStatus(tooLong, 1);
+    if (getAppInputMethodStatus(tooLong, 0) != 1)
+        fail(test, "a long identifier lost its setting while focused");
+    getSmartSwitchKeySaveData(data);
+    if (data[0] != 3)
+        fail(test, "a long identifier was stored after a language switch");
+    initSmartSwitchKey(nullptr, 0);
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0); // keep failures printed before a sanitizer abort
     standaloneOnEmptyWord();
@@ -301,6 +337,7 @@ int main() {
     quickConsonantNearCapacity();
     quickConsonantDoubleUnitTables();
     macroControlCharacters();
+    smartSwitchRecords();
     if (failures) {
         std::printf("%d engine boundary check(s) failed\n", failures);
         return 1;
