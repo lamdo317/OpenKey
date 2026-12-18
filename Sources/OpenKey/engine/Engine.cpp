@@ -1235,49 +1235,54 @@ void vTempOffEngine(const bool& off) {
 }
 
 bool checkQuickConsonant() {
-    if (_index <= 1) return false;
-    l = 0;
-    if (_index > 0) {
-        if (vQuickStartConsonant && _quickStartConsonant.find(CHR(0)) != _quickStartConsonant.end()) {
-            hCode = vRestore;
-            hBPC = _index;
-            hNCC = _index + 1;
-            if (_index < MAX_BUFF-1)
-                _index++;
-            //right shift
-            for (i = _index-1; i >= 2; i--) {
-                TypingWord[i] = TypingWord[i-1];
-            }
-            TypingWord[1] = _quickStartConsonant[CHR(0)][1] | ((TypingWord[0] & CAPS_MASK) && (TypingWord[2] & CAPS_MASK) ? CAPS_MASK : 0);
-            TypingWord[0] = _quickStartConsonant[CHR(0)][0] | (TypingWord[0] & CAPS_MASK ? CAPS_MASK : 0);
-            l = 1;;
+    if (_index <= 1 || _index > MAX_BUFF) return false;
+    const int oldLength = _index;
+
+    //the start of a word longer than the buffer is no longer in TypingWord
+    const auto start = _longWordHelper.empty() ? _quickStartConsonant.find(CHR(0)) : _quickStartConsonant.end();
+    const bool expandStart = vQuickStartConsonant && start != _quickStartConsonant.end();
+
+    //judge the end on the word as it will be after the start expansion
+    const Uint16 lastKey = CHR(oldLength - 1);
+    const Uint16 keyBeforeLast = (expandStart && oldLength == 2) ? start->second[1] : CHR(oldLength - 2);
+    const auto end = _quickEndConsonant.find(lastKey);
+    const bool expandEnd = vQuickEndConsonant && !IS_CONSONANT(keyBeforeLast) && end != _quickEndConsonant.end();
+
+    if (!expandStart && !expandEnd) return false;
+
+    //keep the word as typed if the expanded word does not fit
+    const int newLength = oldLength + (expandStart ? 1 : 0) + (expandEnd ? 1 : 0);
+    if (newLength > MAX_BUFF) return false;
+
+    if (expandStart) {
+        const Uint32 first = TypingWord[0];
+        for (int k = oldLength; k >= 2; k--) { //right shift
+            TypingWord[k] = TypingWord[k - 1];
         }
-        if (vQuickEndConsonant &&
-            (_index-2 >= 0 && !IS_CONSONANT(CHR(_index-2))) &&
-            _quickEndConsonant.find(CHR(_index-1)) != _quickEndConsonant.end()) {
-            hCode = vRestore;
-            if (l == 1) {
-                hNCC++;
-            } else {
-                hBPC = 1;
-                hNCC = 2;
-            }
-            if (_index < MAX_BUFF-1)
-                _index++;
-            TypingWord[_index-1] = _quickEndConsonant[CHR(_index-2)][1] | (TypingWord[_index-2] & CAPS_MASK ? CAPS_MASK : 0);
-            TypingWord[_index-2] = _quickEndConsonant[CHR(_index-2)][0] | (TypingWord[_index-2] & CAPS_MASK ? CAPS_MASK : 0);
-            
-            l = 1;
-        }
-        if (l == 1) {
-            _hasHandleQuickConsonant = true;
-            for (i = _index - 1; i >= 0; i--) {
-                hData[_index - 1 - i] = GET(TypingWord[i]);
-            }
-            return true;
-        }
+        TypingWord[1] = start->second[1] | ((first & CAPS_MASK) && (TypingWord[2] & CAPS_MASK) ? CAPS_MASK : 0);
+        TypingWord[0] = start->second[0] | (first & CAPS_MASK ? CAPS_MASK : 0);
+        _index++;
     }
-    return false;
+    if (expandEnd) {
+        const Uint32 caps = TypingWord[_index - 1] & CAPS_MASK;
+        TypingWord[_index] = end->second[1] | caps;
+        TypingWord[_index - 1] = end->second[0] | caps;
+        _index++;
+    }
+
+    hCode = vRestore;
+    if (expandStart) { //retype the whole word
+        hBPC = (Byte)oldLength;
+        hNCC = (Byte)_index;
+    } else { //replace the last character by two
+        hBPC = 1;
+        hNCC = 2;
+    }
+    _hasHandleQuickConsonant = true;
+    for (int k = _index - 1; k >= 0; k--) {
+        hData[_index - 1 - k] = GET(TypingWord[k]);
+    }
+    return true;
 }
 /*==========================================================================================================*/
 

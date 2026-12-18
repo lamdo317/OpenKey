@@ -425,7 +425,9 @@ extern "C" {
         _newCharSize = dataFromMacro ? pData->macroData.size() : pData->newCharCount;
         _willContinuteSending = false;
         _willSendControlKey = false;
-        
+        if (!dataFromMacro && _newCharSize > MAX_BUFF)
+            return; //charData holds MAX_BUFF characters
+
         if (_newCharSize > 0) {
             for (_k = dataFromMacro ? offset : pData->newCharCount - 1 - offset;
                  dataFromMacro ? _k < pData->macroData.size() : _k >= 0;
