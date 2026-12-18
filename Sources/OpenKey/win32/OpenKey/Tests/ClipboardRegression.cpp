@@ -149,6 +149,27 @@ static BOOL mockPostMessage(HWND window, UINT message, WPARAM, LPARAM) {
 }
 static SHORT mockGetKeyState(int) { return 0; }
 
+// The focused control the password check sees (SEC-17); none by default.
+static HWND focusWindow = nullptr;
+static std::wstring focusClass = L"Edit";
+static LONG focusStyle = 0;
+static BOOL mockGetGUIThreadInfo(DWORD thread, PGUITHREADINFO info) {
+    if (thread != 0 || !info || info->cbSize != sizeof(GUITHREADINFO)) std::abort();
+    info->hwndFocus = focusWindow;
+    return TRUE;
+}
+static LONG mockGetWindowLong(HWND window, int index) {
+    if (!window || window != focusWindow || index != GWL_STYLE) std::abort();
+    return focusStyle;
+}
+static int mockGetClassName(HWND window, LPWSTR name, int size) {
+    if (!window || window != focusWindow || size <= 0) std::abort();
+    const int length = (std::min)((int)focusClass.size(), size - 1);
+    wmemcpy(name, focusClass.c_str(), length);
+    name[length] = L'\0';
+    return length;
+}
+
 // Exercise the real clipboard and typing code without changing the runner's desktop.
 #define RegSetKeyValueW mockRegSetKeyValue
 #define RegDeleteKeyValueW mockRegDeleteKeyValue
@@ -166,6 +187,9 @@ static SHORT mockGetKeyState(int) { return 0; }
 #define SendMessageTimeoutW mockSendMessageTimeout
 #define PostMessageW mockPostMessage
 #define GetKeyState mockGetKeyState
+#define GetGUIThreadInfo mockGetGUIThreadInfo
+#define GetWindowLongW mockGetWindowLong
+#define GetClassNameW mockGetClassName
 #define MessageBoxW mockMessageBox
 #define ShellExecuteW mockShellExecute
 #define Shell_NotifyIconW mockShellNotifyIcon
@@ -514,6 +538,7 @@ static void typeKeys(const char* keys) {
 // and retype a word from the previous one.
 static void testForegroundReset() {
     prepareVietnameseTyping(1);
+    focusWindow = nullptr;
     // In the same window Backspace brings the word back and S edits it.
     typeKeys("BAN <");
     sentKeys.clear();
@@ -526,6 +551,42 @@ static void testForegroundReset() {
     typeKeys(" BA");
     sentKeys.clear();
     require(pressKey('S') != 0 && sentUnicode(L'\u00e1'), "the new window composes normally");
+}
+
+// SEC-17: in a Win32 password box, typing never goes through the clipboard and finished
+// words are not kept for Backspace. Ordinary fields keep both.
+static void testPasswordField() {
+    focusWindow = reinterpret_cast<HWND>(4);
+    const struct { const wchar_t* className; LONG style; bool password; } fields[] = {
+        { L"Edit", ES_PASSWORD, true },
+        { L"RICHEDIT50W", ES_PASSWORD, true },
+        { L"WindowsForms10.EDIT.app.0.141b42a_r6_ad1", ES_PASSWORD, true },
+        { L"Edit", 0, false },
+        { L"Button", BS_LEFTTEXT, false }, // the same style bit means something else here
+    };
+    for (const auto& field : fields) {
+        focusClass = field.className;
+        focusStyle = field.style;
+        const std::string name = wideStringToUtf8(field.className) + (field.password ? " password box" : " ordinary field");
+
+        prepareVietnameseTyping(0);
+        typeKeys("BA");
+        sentKeys.clear();
+        const bool composed = pressKey('S') != 0;
+        const bool direct = composed && sentUnicode(L'\u00e1') && !sentPaste() && testClipboard.empty();
+        require(field.password ? direct : composed && sentPaste(),
+            (name + (field.password ? " types directly, not through the clipboard" : " keeps clipboard typing")).c_str());
+
+        prepareVietnameseTyping(1);
+        typeKeys("BA CA<<<");
+        sentKeys.clear();
+        const bool restored = pressKey('S') != 0 && sentUnicode(L'\u00e1');
+        require(restored != field.password,
+            (name + (field.password ? " keeps no earlier words" : " keeps earlier words for Backspace")).c_str());
+    }
+    focusWindow = nullptr;
+    focusClass = L"Edit";
+    focusStyle = 0;
 }
 
 // SEC-08: elevated OpenKey must not act on settings or clipboard data that
@@ -817,5 +878,6 @@ int main() {
     testMacroLineBreaks();
     testMacroCodeTable();
     testForegroundReset();
+    testPasswordField();
     testElevatedMode(); // reloads settings, so it runs last
 }

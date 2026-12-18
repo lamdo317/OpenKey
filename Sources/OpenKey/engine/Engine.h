@@ -225,6 +225,13 @@ void startNewSession();
 void vResetContext();
 
 /**
+ * Keep earlier words so that Backspace can edit them again (the default).
+ * Pass false while typing into a sensitive field such as a password box:
+ * each word is then zeroed when it ends instead of being kept.
+ */
+void vSetKeepHistory(const bool& keep);
+
+/**
  * do some task in english mode (use for macro)
  */
 void vEnglishMode(const vKeyEventState& state, const Uint16& data, const bool& isCaps, const bool& otherControlKey);

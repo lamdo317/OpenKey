@@ -1,5 +1,5 @@
 // Boundary tests for the shared engine (SEC-11, SEC-12), macro rules (SEC-09),
-// smart-switch records (HARD-02) and context resets (SEC-01). Build with AddressSanitizer: reads outside
+// smart-switch records (HARD-02) and typing history (SEC-01, SEC-17). Build with AddressSanitizer: reads outside
 // TypingWord, charData or saved data stop the run with a report.
 #include "../../../engine/Engine.h"
 #include "../../../engine/Macro.h"
@@ -387,10 +387,46 @@ static void contextResetForgetsMacroKeys() {
     initMacroMap(nullptr, 0);
 }
 
+// SEC-17: Backspace history keeps the most recent 32 entries, which is 16 words and the
+// spaces between them. "ba" stays editable behind 16 later words but not behind 17.
+static void historyIsBounded() {
+    for (int words = 14; words <= 19; ++words) {
+        const std::string name = "history behind " + std::to_string(words) + " words";
+        reset();
+        std::string keys = "ba";
+        for (int i = 0; i < words; ++i) keys += " ca";
+        type(name.c_str(), keys + std::string(3 * words, '<') + "s");
+        expectScreen(name.c_str(), words <= 16 ? L"b\u00e1" : L"bas");
+    }
+}
+
+// SEC-17: with history off (a password field), a finished word cannot be brought back,
+// while the word being typed still composes.
+static void sensitiveFieldKeepsNoHistory() {
+    const struct { const char* keys; const wchar_t* expected; const char* name; } cases[] = {
+        { "ba ca<<<s", L"bas", "no history after a space" },
+        { "ba.<s", L"bas", "no history after punctuation" },
+        { "bas", L"b\u00e1", "current word still composes" },
+        { "bas<as", L"b\u00e1", "Backspace within the word still works" },
+    };
+    for (const auto& c : cases) {
+        reset();
+        vSetKeepHistory(false);
+        type(c.name, c.keys);
+        expectScreen(c.name, c.expected);
+    }
+    reset();
+    vSetKeepHistory(true);
+    type("history back on", "ba ca<<<s");
+    expectScreen("history back on", L"b\u00e1");
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0); // keep failures printed before a sanitizer abort
     contextResetForgetsEarlierWords();
     contextResetForgetsMacroKeys();
+    historyIsBounded();
+    sensitiveFieldKeepsNoHistory();
     standaloneOnEmptyWord();
     quickConsonantNormalWords();
     quickConsonantNearCapacity();

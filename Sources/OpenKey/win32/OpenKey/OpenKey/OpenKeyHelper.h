@@ -46,6 +46,10 @@ public:
 	static bool refuseWhenElevated(HWND owner);
 	static void openLink(HWND owner, LPCWSTR url);
 
+	// True when the focused control is a Win32 edit box that hides its text
+	// (ES_PASSWORD). Browsers, XAML and other custom controls are not detected.
+	static bool isPasswordFieldFocused();
+
 	static bool ownsTypingClipboard();
 	static bool setClipboardText(const wstring& text);
 

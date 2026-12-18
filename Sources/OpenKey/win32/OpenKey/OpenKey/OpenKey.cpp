@@ -321,11 +321,26 @@ static bool PrepareClipboardText(bool fromMacro, vector<Uint16>& lengths, Uint16
 	return !text.empty() && OpenKeyHelper::setClipboardText(text);
 }
 
+static bool _inPasswordField = false;
+
 // Elevated OpenKey never pastes: the clipboard can change between the write
 // and the paste, and an elevated target would receive the new text. Checked
 // here as well as at startup, so no setting can turn clipboard typing on.
 static bool useClipboardTyping() {
-	return !vSendKeyStepByStep && !OpenKeyHelper::isElevated();
+	return !vSendKeyStepByStep && !OpenKeyHelper::isElevated() && !_inPasswordField;
+}
+
+// SEC-17: in a password box the text goes neither to the clipboard nor into the
+// words kept for Backspace. Composition is unchanged, so passwords type as before.
+static void updatePasswordField() {
+	const bool password = OpenKeyHelper::isPasswordFieldFocused();
+	if (password == _inPasswordField) return;
+	_inPasswordField = password;
+	vSetKeepHistory(!password);
+	if (password) {
+		_syncKey.clear();
+		vResetContext();
+	}
 }
 
 static bool PasteClipboardText(const vector<Uint16>& lengths) {
@@ -522,6 +537,9 @@ LRESULT CALLBACK keyboardHookProcess(int nCode, WPARAM wParam, LPARAM lParam) {
 		_keycode = 0;
 		return CallNextHookEx(hKeyboardHook, nCode, wParam, lParam);
 	}
+
+	if (wParam == WM_KEYDOWN || wParam == WM_SYSKEYDOWN)
+		updatePasswordField();
 
 	//if is in english mode
 	if (vLanguage == 0) {

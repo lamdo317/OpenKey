@@ -185,6 +185,23 @@ bool OpenKeyHelper::isElevated() {
 	return elevationState != 0;
 }
 
+// Called from the keyboard hook. None of these calls sends a message to the
+// focused window, so a hung application cannot stall the hook.
+bool OpenKeyHelper::isPasswordFieldFocused() {
+	GUITHREADINFO info{};
+	info.cbSize = sizeof(info);
+	if (!GetGUIThreadInfo(0, &info) || !info.hwndFocus) // 0: the foreground thread
+		return false;
+	if (!(GetWindowLongW(info.hwndFocus, GWL_STYLE) & ES_PASSWORD))
+		return false;
+	// Other window classes use the same style bit for something else.
+	wchar_t name[64];
+	if (GetClassNameW(info.hwndFocus, name, _countof(name)) <= 0)
+		return false;
+	return _wcsicmp(name, L"Edit") == 0 || _wcsnicmp(name, L"RichEdit", 8) == 0 ||
+		_wcsnicmp(name, L"WindowsForms10.EDIT.", 20) == 0;
+}
+
 bool OpenKeyHelper::refuseWhenElevated(HWND owner) {
 	if (!isElevated())
 		return false;
