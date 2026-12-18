@@ -1,105 +1,85 @@
+# OpenKey (bản fork cho Windows)
 
-# [OpenKey](http://open-key.org)
-### [Download bản mới nhất](https://github.com/tuyenvm/OpenKey/releases)
-[![GitHub release](https://img.shields.io/github/v/release/tuyenvm/OpenKey.svg)](https://github.com/tuyenvm/OpenKey/releases/latest)
+Bản fork của [OpenKey](https://github.com/tuyenvm/OpenKey), bộ gõ tiếng Việt nguồn mở của Mai Vũ Tuyên. Bản fork này chỉ sửa bản Windows và phần engine dùng chung. Tính năng, cách dùng và các bản macOS, Linux xem ở [README của bản gốc](https://github.com/tuyenvm/OpenKey#readme).
 
-### Open source Vietnamese Input App for macOS - Bộ gõ tiếng Việt nguồn mở cho macOS.
-Bộ gõ tiếng Việt mới cho macOS, sử dụng kỹ thuật `Backspace`. Loại bỏ lỗi gạch chân khó chịu ở bộ gõ mặc định. Hoàn toàn miễn phí và là nguồn mở, luôn cập nhật và phát triển.
+Bản macOS dùng chung engine nhưng chưa được build lại hay kiểm thử với các thay đổi này.
 
-### Mã nguồn của ứng dụng được mở công khai, minh bạch dưới giấy phép GPL. Điều này nghĩa là bạn hoàn toàn có thể tải mã nguồn về tự build, cải tiến theo mục đích của bạn. Nếu bạn tái phân phối bản cải tiến của bạn, thì nó cũng phải là mã nguồn mở và thông báo bản gốc là OpenKey.
+## Tải về
 
-### Lưu ý, khi sử dụng OpenKey, bạn nên tắt hẳn bộ gõ khác vì 2 chương trình bộ gõ sẽ xung đột nhau, dẫn đến thao tác không chính xác.
+- Bản build sẵn: [Releases](https://github.com/lamdo317/OpenKey/releases). Giải nén rồi chạy `OpenKey64.exe` (Windows 64-bit) hoặc `OpenKey32.exe` (32-bit).
+- Hoặc build từ mã nguồn (xem [Build](#build)).
 
-![Giao diện](https://raw.githubusercontent.com/tuyenvm/tuyenvm.github.io/master/images/openkey-main-control.png "Main UI")
-![Giao diện](https://raw.githubusercontent.com/tuyenvm/tuyenvm.github.io/master/images/openkey-main-control-2.png "Main UI")
-![Giao diện](https://raw.githubusercontent.com/tuyenvm/tuyenvm.github.io/master/images/openkey-main-control-3.png "Main UI")
-![Menu](https://raw.githubusercontent.com/tuyenvm/tuyenvm.github.io/master/images/openkey-small-control.png "Menu bar")
-![Gõ tắt](https://raw.githubusercontent.com/tuyenvm/tuyenvm.github.io/master/images/openkey-macro.png "Macro")
-![Chuyển mã](https://raw.githubusercontent.com/tuyenvm/tuyenvm.github.io/master/images/openkey-convert-tool.png "ConvertTool")
+Nếu bạn định dùng **Khởi động lại với quyền quản trị**, hãy giải nén vào thư mục mà chỉ quản trị viên được ghi, ví dụ `C:\Program Files\OpenKey`. Lệnh này chạy với quyền quản trị tệp `.exe` đang nằm trong thư mục, nên ở một thư mục người dùng ghi được (Desktop, Documents, Downloads), chương trình khác có thể thay tệp đó trước.
 
-## Hỗ trợ kiểu gõ
-- Telex
-- VNI
-- Simple Telex
+## Thay đổi so với bản gốc
 
-## Bảng mã thông dụng:
-- Unicode (Unicode dựng sẵn).
-- TCVN3 (ABC).
-- VNI Windows.
-- Unicode Compound (Unicode tổ hợp).
-- Vietnamese Locale CP 1258.
-- ...
+### Quyền quản trị
 
-## Tính năng:
-- **Modern orthography** (On/Off) - Đặt dấu oà, uý thay vì òa, úy.
-- **Quick Telex** (On/Off) - Gõ nhanh (cc=ch, gg=gi, kk=kh, nn=ng, qq=qu, pp=ph, tt=th).
-- **Grammar check** (On/Off) - Kiểm tra ngữ pháp.
-- **Spelling check** (On/Off) - Kiểm tra chính tả.
-- **Restore key if invalid word** (on/off) - Phục hồi phím với từ sai.
-- **Run on startup** (On/Off) - Chạy cùng macOS.
-- **Gray menu bar icon** (On/Off) - Biểu tượng xám trên thanh menu phù hợp với chế độ Dark mode.
-- **Switch input mode by shortcut key** - Đổi chế độ gõ bằng phím tắt tùy chọn.
-- **Autocorrect fixed** (On/Off) - Sửa lỗi autocorrect trên trình duyệt như Chrome, Safari, Firefox, Microsoft Excel.
-- **Underline issue fixed on macOS** (On/Off) - Sửa lỗi gạch chân trên macOS.
-- **Tạm tắt kiểm tra chính tả bằng phím Ctrl** (On/Off) (Bản 1.5 về sau).
-- **Tạm tắt OpenKey bằng phím Cmd/Alt** (On/Off) (Bản 2.0.1 về sau).
-- **Cho phép dùng f z w j làm phụ âm đầu** (On/Off) (Bản 1.5 về sau).
-- **Gõ tắt phụ âm đầu: f->ph, j->gi, w->qu** (On/Off) (Bản 1.6 về sau).
-- **Gõ tắt phụ âm cuối: g->ng, h->nh, k->ch** (On/Off) (Bản 1.6 về sau).
-- **Hiện biểu tượng trên thanh Dock** (On/Off) (Bản 2.0.1 về sau). Bấm vào icon trên thanh Dock sẽ mở nhanh Bảng điều khiển.
-- **Macro** - Tính năng gõ tắt vô cùng tiện lợi. Gõ tắt của macOS chỉ hỗ trợ 20 ký tự, còn OpenKey không giới hạn ký tự.
-- **Chuyển chế độ thông minh:** (On/Off) (Bản 1.2 về sau) - Bạn đang dùng chế độ gõ Tiếng Việt trên ứng dụng A, bạn chuyển qua ứng dụng B trước đó bạn dùng chế độ gõ Tiếng Anh, OpenKey sẽ tự động chuyển qua chế độ gõ Tiếng Anh cho bạn, khi bạn quay lại ứng dụng A, OpenKey tất nhiên sẽ chuyển lại chế độ gõ tiếng Việt, rất cơ động.
-- **Viết Hoa chữ cái đầu câu** (On/Off) (Bản 1.2 về sau) - Khi gõ văn bản dài, đôi khi bạn quên ghi hoa chữ cái đầu câu khi kết thúc một câu hoặc khi xuống hàng, tính năng này sẽ tự ghi hoa chữ cái đầu câu cho bạn, thật tuyệt vời.
-- **Chế độ “Gửi từng phím”:** (On/Off) (Bản 1.1 về sau) mặc định dùng kỹ thuật mới gửi dữ liệu 1 lần thay vì gửi nhiều lần cho chuỗi ký tự, nên nếu có ứng dụng nào không tương thích, hãy bật tính năng này lên, mặc định thì nên tắt vì kỹ thuật mới sẽ chạy nhanh hơn.
-- **Cập nhật tự động:** (Bản 1.3 về sau) tính năng hỗ trợ cập nhật phiên bản OpenKey mới nhất mỗi khi mở OpenKey hoặc tự check trong phần mục Giới thiệu.
-- **Công cụ chuyển mã:** (Bản 1.4 về sau) hỗ trợ chuyển mã qua lại văn bản, thích hợp cho việc chuyển đổi văn bản cũ viết bằng VNI, TCVN3 qua Unicode,... Hỗ trợ cấu hình phím tắt chuyển mã nhanh, bảng cấu hình tùy chọn chuyển mã.
-- **Tự ghi nhớ bảng mã theo ứng dụng:** (Bản 2.0.1 về sau) Phù hợp cho các bạn dùng Photoshop, CAD,... với các bảng mã VNI, TCVN3. OpenKey tự ghi nhớ ứng dụng nào dùng bảng mã nào để lần sau sử dụng Photoshop, CAD,... OpenKey có thể tự chuyển sang bảng mã đó.
-- ...
+- OpenKey chạy với quyền của người dùng hiện tại, không còn tự yêu cầu quyền Admin. Khi cần gõ trong ứng dụng chạy với quyền quản trị, chọn **Hệ thống** → **Khởi động lại với quyền quản trị**. Quyền này chỉ áp dụng cho lần chạy đó.
+- Khi chạy với quyền quản trị, OpenKey luôn gửi từng phím, không dùng Clipboard, không nạp và không mở rộng gõ tắt, và từ chối chuyển mã, chuyển mã nhanh, sửa gõ tắt và mở liên kết. Lần chạy bình thường sau đó vẫn giữ nguyên cài đặt của bạn.
+- Thư viện DLL chỉ được nạp từ `System32`.
+- Bản Release bật Control Flow Guard và tương thích CET.
 
+### Clipboard
 
-[Changelog](https://github.com/tuyenvm/OpenKey/blob/master/CHANGELOG.md)
+- **Dùng Clipboard để gửi phím** chỉ dùng Clipboard khi nó đang trống hoặc vẫn chứa dữ liệu do bộ gõ vừa tạo. Nội dung bạn sao chép không bị ghi đè.
+- Văn bản gõ qua Clipboard không vào lịch sử Clipboard và không đồng bộ sang thiết bị khác. Các chương trình khác trên máy vẫn đọc được, chú thích của tùy chọn có nói rõ điều này.
+- **Chuyển mã nhanh** giữ các đánh dấu riêng tư của nội dung gốc (không lưu lịch sử, không đồng bộ), và khôi phục nội dung gốc nếu ghi lỗi.
 
-## Cài đặt:
-**Cài đặt thủ công:**  
-Tải bản OpenKey mới nhất từ [đây](https://github.com/tuyenvm/OpenKey/releases/latest), mở file `dmg` ra rồi kéo thả `OpenKey.app` vào thư mục `Application`.
+### Gõ phím
 
-**Cài bằng Homebrew:** (by nhymxu)  
-Nếu chưa cài Homebrew, mở terminal, nhập:
-```
-$ /usr/bin/ruby -e "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/master/install)"
+- Khi chuyển sang cửa sổ khác, OpenKey quên từ đang gõ và các từ trước đó, nên Backspace không gõ lại chữ của cửa sổ cũ. Trước đây việc này phụ thuộc vào **Chuyển chế độ thông minh**.
+- Lịch sử để sửa từ bằng Backspace chỉ giữ khoảng 16 từ gần nhất và được xóa sạch khỏi bộ nhớ khi bỏ đi.
+- Trong ô mật khẩu Win32 tiêu chuẩn, OpenKey không giữ lịch sử từ và luôn gửi từng phím. Ô mật khẩu trong trình duyệt và ứng dụng UWP, WPF chưa được nhận ra.
+- Bỏ tùy chọn hỗ trợ ứng dụng Metro: tùy chọn này gửi Backspace tới mọi cửa sổ và có thể làm treo bộ gõ.
+- Nhả phím Shift đang giữ trong lúc gửi Backspace, để thanh địa chỉ Firefox không hiểu thành Shift+Backspace (xóa gợi ý).
+- Một ứng dụng bị treo không còn làm Windows gỡ bộ gõ: OpenKey hỏi IME của cửa sổ với thời hạn 20 ms.
+
+### Gõ tắt
+
+- Từ chối ký tự điều khiển trong gõ tắt, khi sửa, khi nhập tệp và khi nạp cài đặt đã lưu. Nội dung gõ tắt vẫn cho phép tab và xuống dòng (gửi phím Enter). Nhập tệp lỗi không làm mất gõ tắt đang có.
+- Xuất tệp bỏ qua các gõ tắt nhiều dòng và báo lại.
+- Cảnh báo không lưu mật khẩu trong gõ tắt vì gõ tắt và tệp xuất không được mã hóa.
+
+### Engine
+
+- Sửa lỗi đọc trước đầu bộ đệm khi gõ phím đứng riêng trên từ trống.
+- Sửa lỗi gõ tắt phụ âm đầu và cuối báo số ký tự nhiều hơn số đã ghi khi từ gần đầy (32 ký tự).
+- Giới hạn tên ứng dụng trong dữ liệu **Chuyển chế độ thông minh** ở 255 byte, để bản ghi sau không bị lệch.
+
+### Khác
+
+- Bỏ kiểm tra bản mới và dự án cập nhật cũ `OpenKeyUpdate`. Bản Windows không còn truy cập mạng.
+- Kiểm tra đúng tiến trình OpenKey trước khi coi là đang chạy, và báo lỗi khi tên bị chương trình khác chiếm.
+- Tạo lối tắt trên Desktop báo lỗi thay vì lưu sai đường dẫn.
+- Liên kết trang chủ dùng HTTPS.
+
+## Build
+
+Cần Visual Studio 2022 (toolset v143) với **Desktop development with C++**. Mở Developer PowerShell tại thư mục gốc của kho mã nguồn:
+
+```powershell
+$project = '.\Sources\OpenKey\win32\OpenKey'
+msbuild $project -m -p:Configuration=Release -p:Platform=x64
+msbuild $project -m -p:Configuration=Release -p:Platform=x86
 ```
 
-Kiểm tra phiên bản OpenKey:
-```
-$ brew info --cask openkey
-```
-Gõ lệnh sau để homebrew tự cài OpenKey cho bạn:
-```
-$ brew install --cask openkey
+Tệp chạy nằm ở `Sources\OpenKey\win32\OpenKey\Release\x64\OpenKey64.exe` và `Release\x86\OpenKey32.exe`.
+
+## Kiểm thử
+
+Workflow GitHub Actions (`.github/workflows/msbuild.yml`) build cả hai nền tảng và chạy hai bộ kiểm thử. Để chạy trên máy:
+
+```powershell
+$project = '.\Sources\OpenKey\win32\OpenKey'
+# Clipboard, phím gửi đi và quyền quản trị (mô phỏng)
+msbuild "$project\Tests\ClipboardRegression.vcxproj" -m -p:Configuration=Release -p:Platform=x64
+& "$project\Local\ClipboardRegression\x64\Release\ClipboardRegression.exe"
+# Engine, build với AddressSanitizer
+msbuild "$project\Tests\EngineBoundary.vcxproj" -m -p:Configuration=Release -p:Platform=Win32
+& "$project\Local\EngineBoundary\Win32\Release\EngineBoundary.exe"
 ```
 
-Để update phiên bản mới nhất của OpenKey
-```
-$ brew upgrade --cask openkey
-```
+## Giấy phép
 
-## Note - Lưu ý:
-OpenKey cần cấp quyền, vào *System Preferences -> Security & Privacy -> Accessibility*, kích hoạt `OpenKey.app`. **Không tắt nó khi đang dùng OpenKey**.
-![Guide](https://raw.githubusercontent.com/tuyenvm/tuyenvm.github.io/master/images/openkey-guide.png "Accessibility").
-
-## Tác giả
-- Mai Vũ Tuyên.
-- Mọi góp ý, gửi cho mình qua maivutuyen.91@gmail.com  
-- Fanpage: [https://www.facebook.com/OpenKeyVN](https://www.facebook.com/OpenKeyVN)
-
-## Liên kết
-- [OpenKey cho Windows, xem chi tiết tại đây](https://github.com/tuyenvm/OpenKey/tree/master/Sources/OpenKey/win32)
-- [OpenKey cho Linux (đang phát triển)](https://github.com/tuyenvm/OpenKey/tree/master/Sources/OpenKey/linux)
-## Một điều nhỏ nhoi
-Đừng quên ủng hộ tác giả bằng cách mua ly cafe cho tác giả tỉnh ngủ nhé:  
-[Buy me a coffee ^^](https://tuyenvm.github.io/donate.html)  
-[Redbull cũng được ^^](https://paypal.me/tuyenmai)  
-Hoặc trực tiếp qua ví momo:   
-![Donate by momo](https://tuyenvm.github.io/images/momo.png "Momo").   
-
-Cảm ơn các bạn rất nhiều.
+GPL, như bản gốc. Tác giả OpenKey: Mai Vũ Tuyên ([tuyenvm/OpenKey](https://github.com/tuyenvm/OpenKey)).

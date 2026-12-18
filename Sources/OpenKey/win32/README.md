@@ -34,7 +34,6 @@ Mặc định, OpenKey cho phép gõ với chế độ bỏ dấu tự do, khôn
 	* Hai loại biểu tượng trên system tray (đồng bộ với Win10)
 	* Khởi động cùng Windows.
 	* Sửa lỗi trên các trình duyệt Chromium
-	* Hỗ trợ các ứng dụng metro trên Windows 10
 * Công cụ và tính năng nâng cao:
 	* Loại trừ ứng dụng thông minh
 	* Tự ghi nhớ bảng mã theo ứng dụng
@@ -46,8 +45,8 @@ Mặc định, OpenKey cho phép gõ với chế độ bỏ dấu tự do, khôn
 	* Gõ tắt phụ âm cuối: g->ng, h->nh, k->ch
 
 ## Cài đặt
-- Vào [đây](https://github.com/tuyenvm/OpenKey/releases/latest) tải file `.zip` phiên bản mới nhất về máy, giải nén vào nơi bất kỳ.
-- Nhấp đúp vô `OpenKey.exe` để chạy chương trình.
+- Vào [Releases](https://github.com/lamdo317/OpenKey/releases) của bản fork này tải file `.zip` về máy và giải nén, hoặc build từ mã nguồn theo [README chính](../../../README.md#build).
+- Nhấp đúp vô `OpenKey64.exe` (Windows 64-bit) hoặc `OpenKey32.exe` (32-bit) để chạy chương trình.
 - Để OpenKey tự chạy khi bạn đăng nhập Windows, mở bảng điều khiển, chọn tab **Hệ thống** và bật **Khởi động cùng Windows**. Bỏ chọn **Bật bảng này khi khởi động** nếu bạn chỉ muốn thấy biểu tượng ở khay hệ thống.
 - Khi bật **Dùng Clipboard để gửi phím**, OpenKey chỉ dùng Clipboard nếu đang trống hoặc vẫn chứa dữ liệu do bộ gõ vừa tạo. Khi bạn sao chép văn bản, hình ảnh hoặc tệp, OpenKey chuyển sang gửi từng phím để giữ nội dung đã sao chép. **Chuyển mã nhanh** vẫn thay đổi nội dung Clipboard theo yêu cầu.
 - Nếu di chuyển OpenKey sang thư mục khác, hãy mở bản mới và bật lại **Khởi động cùng Windows** để cập nhật đường dẫn.
@@ -72,17 +71,7 @@ Trải qua nhiều lần cập nhật và phát triển, ngày 31/07/2019, OpenK
 
 ## Kiểm thử hồi quy trên Windows
 
-GitHub Actions chạy bộ kiểm thử clipboard khi có push hoặc pull request vào nhánh `master` hoặc `personal`. Các bài kiểm thử mô phỏng clipboard và thao tác gửi phím để có thể chạy trên CI.
-
-Để chạy lại các bài kiểm thử, mở Developer PowerShell của Visual Studio tại thư mục gốc của kho mã nguồn.
-
-```powershell
-$project = '.\Sources\OpenKey\win32\OpenKey'
-msbuild "$project\Tests\ClipboardRegression.vcxproj" -m -p:Configuration=Release -p:Platform=x64
-if ($LASTEXITCODE -eq 0) {
-    & "$project\Local\ClipboardRegression\x64\Release\ClipboardRegression.exe"
-}
-```
+Xem [README chính](../../../README.md#kiểm-thử).
 
 ## Giấy phép
 OpenKey for Windows được phát hành dưới giấy phép GPL, điều này nghĩa là bạn hoàn toàn có thể tự do tải mã nguồn về chỉnh sửa, cải tiến theo mục đích của bạn. Nếu bạn tái phân phối bản cải tiến của bạn, bạn **phải** công bố mã nguồn và credit OpenKey bản gốc.
