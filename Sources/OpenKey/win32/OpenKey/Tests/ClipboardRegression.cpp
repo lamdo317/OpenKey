@@ -1,4 +1,5 @@
 #include <windows.h>
+#include <shlobj.h>
 #include <algorithm>
 #include <cstdlib>
 #include <fstream>
@@ -170,6 +171,22 @@ static int mockGetClassName(HWND window, LPWSTR name, int size) {
     return length;
 }
 
+// The desktop folder the shortcut code sees (HARD-01).
+static std::wstring desktopFolder;
+static HRESULT desktopFolderResult = S_OK;
+static int desktopFolderLookups = 0;
+static HRESULT WINAPI mockSHGetKnownFolderPath(REFKNOWNFOLDERID id, DWORD, HANDLE, PWSTR* path) {
+    ++desktopFolderLookups;
+    if (id != FOLDERID_Desktop || !path) std::abort();
+    *path = nullptr;
+    if (FAILED(desktopFolderResult)) return desktopFolderResult;
+    const size_t bytes = (desktopFolder.size() + 1) * sizeof(wchar_t);
+    *path = static_cast<PWSTR>(CoTaskMemAlloc(bytes));
+    if (!*path) std::abort();
+    memcpy(*path, desktopFolder.c_str(), bytes);
+    return S_OK;
+}
+
 // Exercise the real clipboard and typing code without changing the runner's desktop.
 #define RegSetKeyValueW mockRegSetKeyValue
 #define RegDeleteKeyValueW mockRegDeleteKeyValue
@@ -193,9 +210,11 @@ static int mockGetClassName(HWND window, LPWSTR name, int size) {
 #define MessageBoxW mockMessageBox
 #define ShellExecuteW mockShellExecute
 #define Shell_NotifyIconW mockShellNotifyIcon
+#define SHGetKnownFolderPath mockSHGetKnownFolderPath
 #include "../OpenKey/OpenKeyHelper.cpp"
 #include "../OpenKey/OpenKey.cpp"
 #include "../OpenKey/SystemTrayHelper.cpp"
+#include "../OpenKey/OpenKeyManager.cpp"
 
 extern map<vector<Uint32>, MacroData> macroMap;
 
@@ -493,6 +512,77 @@ static void testMacroExport() {
     DeleteFileW(file.c_str());
     RemoveDirectoryW(folder.c_str());
     initMacroMap(nullptr, 0);
+}
+
+static bool fileExists(const std::wstring& path) {
+    return GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES;
+}
+
+static std::wstring shortcutTarget(const std::wstring& path) {
+    std::wstring target;
+    IShellLinkW* link = nullptr;
+    if (SUCCEEDED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&link)))) {
+        IPersistFile* file = nullptr;
+        if (SUCCEEDED(link->QueryInterface(IID_PPV_ARGS(&file)))) {
+            wchar_t buffer[MAX_PATH];
+            if (SUCCEEDED(file->Load(path.c_str(), STGM_READ)) &&
+                link->GetPath(buffer, MAX_PATH, nullptr, SLGP_RAWPATH) == S_OK)
+                target = buffer;
+            file->Release();
+        }
+        link->Release();
+    }
+    return target;
+}
+
+// HARD-01: the desktop shortcut uses the folder lookup result, fits long paths
+// without fixed buffers and reports every failure.
+static void testDesktopShortcut() {
+    wchar_t temp[MAX_PATH];
+    const DWORD length = GetTempPathW(MAX_PATH, temp);
+    require(length && length < MAX_PATH, "find the temporary folder for the shortcut");
+    const std::wstring folder = std::wstring(temp) + L"okd Vi\u1ec7t " + std::to_wstring(GetCurrentProcessId());
+    CreateDirectoryW(folder.c_str(), nullptr);
+    const std::wstring shortcut = folder + L"\\OpenKey.lnk";
+    DeleteFileW(shortcut.c_str());
+    if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) std::abort();
+
+    desktopFolder = folder;
+    desktopFolderResult = S_OK;
+    require(OpenKeyManager::createDesktopShortcut() == S_OK && fileExists(shortcut),
+        "desktop shortcut is saved in the desktop folder");
+    require(_wcsicmp(shortcutTarget(shortcut).c_str(), OpenKeyHelper::getFullPath().c_str()) == 0,
+        "desktop shortcut points at the running executable");
+    DeleteFileW(shortcut.c_str());
+
+    desktopFolderResult = E_ACCESSDENIED;
+    require(OpenKeyManager::createDesktopShortcut() == E_ACCESSDENIED && !fileExists(shortcut),
+        "a failed desktop folder lookup is reported and writes nothing");
+
+    // Save itself would cut a long path short and write under the shorter name.
+    desktopFolderResult = S_OK;
+    const size_t suffix = std::wstring(L"\\OpenKey.lnk").size();
+    const std::wstring longest = folder + L"\\" + std::wstring(MAX_PATH - 1 - suffix - folder.size() - 1, L'a');
+    require(CreateDirectoryW(longest.c_str(), nullptr) != 0, "create the longest desktop folder that fits");
+    desktopFolder = longest;
+    require(OpenKeyManager::createDesktopShortcut() == S_OK && fileExists(longest + L"\\OpenKey.lnk"),
+        "a shortcut path of MAX_PATH - 1 characters is saved");
+    DeleteFileW((longest + L"\\OpenKey.lnk").c_str());
+    RemoveDirectoryW(longest.c_str());
+    for (size_t extra : { 1, 300 }) {
+        desktopFolder = longest + std::wstring(extra, L'a');
+        require(OpenKeyManager::createDesktopShortcut() == HRESULT_FROM_WIN32(ERROR_FILENAME_EXCED_RANGE),
+            "a longer shortcut path is reported as too long");
+    }
+
+    elevationState = 1;
+    const int lookups = desktopFolderLookups;
+    require(OpenKeyManager::createDesktopShortcut() == S_FALSE && desktopFolderLookups == lookups,
+        "elevated OpenKey skips the desktop shortcut");
+    elevationState = 0;
+
+    CoUninitialize();
+    require(RemoveDirectoryW(folder.c_str()) != 0, "shortcut checks leave no stray files");
 }
 
 static void setRegistryInt(const wchar_t* name, DWORD value) {
@@ -879,5 +969,6 @@ int main() {
     testMacroCodeTable();
     testForegroundReset();
     testPasswordField();
+    testDesktopShortcut();
     testElevatedMode(); // reloads settings, so it runs last
 }

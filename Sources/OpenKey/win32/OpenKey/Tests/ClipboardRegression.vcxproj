@@ -28,7 +28,7 @@
   <ItemGroup>
     <ClCompile Include="ClipboardRegression.cpp" />
     <ClCompile Include="..\..\..\engine\*.cpp" />
-    <ClCompile Include="..\OpenKey\*.cpp" Exclude="..\OpenKey\main.cpp;..\OpenKey\OpenKey.cpp;..\OpenKey\OpenKeyHelper.cpp;..\OpenKey\SystemTrayHelper.cpp" />
+    <ClCompile Include="..\OpenKey\*.cpp" Exclude="..\OpenKey\main.cpp;..\OpenKey\OpenKey.cpp;..\OpenKey\OpenKeyHelper.cpp;..\OpenKey\SystemTrayHelper.cpp;..\OpenKey\OpenKeyManager.cpp" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>

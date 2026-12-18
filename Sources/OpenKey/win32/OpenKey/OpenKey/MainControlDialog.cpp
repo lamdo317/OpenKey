@@ -536,8 +536,17 @@ void MainControlDialog::onCheckboxClicked(const HWND& hWnd) {
         val = (int)SendMessage(hWnd, BM_GETCHECK, 0, 0);
         APP_SET_DATA(vCreateDesktopShortcut, val ? 1 : 0);
         //create desktop shortcut
-        if (val)
-            OpenKeyManager::createDesktopShortcut();
+        if (val) {
+            const HRESULT hr = OpenKeyManager::createDesktopShortcut();
+            if (FAILED(hr)) {
+                wchar_t code[16];
+                swprintf_s(code, L"0x%08lX", (unsigned long)hr);
+                MessageBoxW(hDlg, (wstring(L"Không thể tạo biểu tượng trên màn hình. Mã lỗi Windows: ") + code).c_str(),
+                    L"OpenKey", MB_OK | MB_ICONERROR);
+                SendMessage(hWnd, BM_SETCHECK, BST_UNCHECKED, 0);
+                APP_SET_DATA(vCreateDesktopShortcut, 0);
+            }
+        }
     }
     else if (hWnd == checkRememberTableCode) {
         val = (int)SendMessage(hWnd, BM_GETCHECK, 0, 0);
