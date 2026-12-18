@@ -36,10 +36,12 @@ int CF_RTF = RegisterClipboardFormat(_T("Rich Text Format"));
 int CF_HTML = RegisterClipboardFormat(_T("HTML Format"));
 int CF_OPENKEY = RegisterClipboardFormat(_T("OpenKey Format"));
 // Formats that keep typed syllables out of Win+V history, Cloud Clipboard
-// and clipboard monitors. Only the typing path publishes them.
+// and clipboard monitors. The typing path publishes them; Quick Convert
+// copies them, with the older viewer marker, from the source.
 static const UINT CF_EXCLUDE_MONITOR = RegisterClipboardFormatW(L"ExcludeClipboardContentFromMonitorProcessing");
 static const UINT CF_CAN_INCLUDE_IN_HISTORY = RegisterClipboardFormatW(L"CanIncludeInClipboardHistory");
 static const UINT CF_CAN_UPLOAD_TO_CLOUD = RegisterClipboardFormatW(L"CanUploadToCloudClipboard");
+static const UINT CF_VIEWER_IGNORE = RegisterClipboardFormatW(L"Clipboard Viewer Ignore");
 
 // Settings can be saved from the keyboard hook. Report errors on the
 // tray window's message loop, never in a modal dialog inside the hook.
@@ -269,6 +271,58 @@ bool publishHistoryExclusion() {
 	return true;
 }
 
+using PrivacyMarkers = vector<pair<UINT, vector<BYTE>>>;
+
+// Call with the clipboard open. Copies each privacy marker on the clipboard.
+// A marker that cannot be read is kept with the most restrictive value.
+// Fails if a marker format is unregistered, because it cannot be detected.
+bool readPrivacyMarkers(PrivacyMarkers& markers) {
+	for (const UINT format : {CF_EXCLUDE_MONITOR, CF_CAN_INCLUDE_IN_HISTORY, CF_CAN_UPLOAD_TO_CLOUD, CF_VIEWER_IGNORE}) {
+		if (!format)
+			return false;
+		if (!IsClipboardFormatAvailable(format))
+			continue;
+		vector<BYTE> data;
+		if (const HGLOBAL memory = GetClipboardData(format)) {
+			const SIZE_T bytes = GlobalSize(memory);
+			if (const auto source = bytes ? static_cast<const BYTE*>(GlobalLock(memory)) : nullptr) {
+				data.assign(source, source + bytes);
+				GlobalUnlock(memory);
+			}
+		}
+		if (data.empty())
+			data.assign(sizeof(DWORD), 0);
+		markers.emplace_back(format, move(data));
+	}
+	return true;
+}
+
+// Text formats for Quick Convert and the privacy markers that go with them.
+struct ClipboardContent {
+	vector<pair<UINT, ClipboardMemory>> markers;
+	ClipboardMemory unicode, html;
+
+	bool prepareMarkers(const PrivacyMarkers& source) {
+		for (const auto& marker : source) {
+			markers.emplace_back(marker.first, makeClipboardData(marker.second.data(), marker.second.size()));
+			if (!markers.back().second)
+				return false;
+		}
+		return true;
+	}
+	// Call with the clipboard open and emptied. Markers go first, so text is
+	// never on the clipboard without all of them.
+	bool publishMarkers() {
+		for (auto& marker : markers)
+			if (!publishClipboardText(marker.first, marker.second))
+				return false;
+		return true;
+	}
+	bool publish() {
+		return publishMarkers() && publishClipboardText(CF_UNICODETEXT, unicode) && publishClipboardText(CF_HTML, html);
+	}
+};
+
 }
 
 // Only reuse clipboard data written by the typing path. Quick Convert and
@@ -422,6 +476,7 @@ bool OpenKeyHelper::quickConvert() {
 	bool hasHtml;
 	bool hasUnicode;
 	DWORD sequence;
+	PrivacyMarkers markers;
 	{
 		const Clipboard clipboard(window);
 		if (!clipboard)
@@ -431,42 +486,52 @@ bool OpenKeyHelper::quickConvert() {
 		hasUnicode = IsClipboardFormatAvailable(CF_UNICODETEXT);
 		if ((!hasHtml && !hasUnicode) ||
 			(hasHtml && !readClipboardText(CF_HTML, originalHtml)) ||
-			(hasUnicode && !readClipboardText(CF_UNICODETEXT, originalUnicode)))
+			(hasUnicode && !readClipboardText(CF_UNICODETEXT, originalUnicode)) ||
+			!readPrivacyMarkers(markers))
 			return false;
 
 		sequence = GetClipboardSequenceNumber();
 	}
 
-	ClipboardMemory html, unicode, savedHtml, savedUnicode;
+	ClipboardContent converted, original;
 	try {
 		if (hasHtml) {
-			string converted;
-			if (!convertClipboardHtml(originalHtml, converted))
+			string html;
+			if (!convertClipboardHtml(originalHtml, html))
 				return false;
-			html = makeClipboardText(converted);
-			savedHtml = makeClipboardText(originalHtml);
+			converted.html = makeClipboardText(html);
+			original.html = makeClipboardText(originalHtml);
 		}
 		if (hasUnicode) {
-			unicode = makeClipboardText(utf8ToWideString(convertUtil(wideStringToUtf8(originalUnicode))));
-			savedUnicode = makeClipboardText(originalUnicode);
+			converted.unicode = makeClipboardText(utf8ToWideString(convertUtil(wideStringToUtf8(originalUnicode))));
+			original.unicode = makeClipboardText(originalUnicode);
 		}
 	} catch (const std::range_error&) {
 		return false;
 	}
-	if ((hasHtml && (!html || !savedHtml)) || (hasUnicode && (!unicode || !savedUnicode)))
+	if ((hasHtml && (!converted.html || !original.html)) ||
+		(hasUnicode && (!converted.unicode || !original.unicode)) ||
+		!converted.prepareMarkers(markers) || !original.prepareMarkers(markers))
 		return false;
 
+	// The clipboard stays open through replacement and rollback, so no other
+	// window sees text without the source's privacy markers.
 	const Clipboard clipboard(window);
 	if (!clipboard || sequence != GetClipboardSequenceNumber() || !EmptyClipboard())
 		return false;
 
-	if (publishClipboardText(CF_UNICODETEXT, unicode) && publishClipboardText(CF_HTML, html))
+	if (converted.publish())
 		return true;
 
-	// Restore the source text formats if Windows rejects a replacement.
+	// Restore the source if Windows rejects part of the replacement. Text goes
+	// back only after all of its markers; otherwise the clipboard is cleared.
 	if (EmptyClipboard()) {
-		publishClipboardText(CF_UNICODETEXT, savedUnicode);
-		publishClipboardText(CF_HTML, savedHtml);
+		if (original.publishMarkers()) {
+			publishClipboardText(CF_UNICODETEXT, original.unicode);
+			publishClipboardText(CF_HTML, original.html);
+		} else {
+			EmptyClipboard();
+		}
 	}
 	return false;
 }

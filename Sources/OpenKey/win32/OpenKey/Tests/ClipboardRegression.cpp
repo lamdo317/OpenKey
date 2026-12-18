@@ -41,6 +41,7 @@ static LSTATUS mockRegGetValue(HKEY, LPCWSTR, LPCWSTR, DWORD, LPDWORD, PVOID dat
     return ERROR_SUCCESS;
 }
 static UINT failWrite = 0;
+static int failWriteTimes = 1; // writes of failWrite that fail before it clears
 static std::vector<KEYBDINPUT> sentKeys;
 
 static BOOL mockOpenClipboard(HWND window) {
@@ -69,7 +70,10 @@ static HANDLE mockGetClipboardData(UINT format) {
 static HANDLE mockSetClipboardData(UINT format, HANDLE handle) {
     if (!clipboardOpen || !handle) std::abort();
     if (format == failWrite) {
-        failWrite = 0;
+        if (--failWriteTimes <= 0) {
+            failWrite = 0;
+            failWriteTimes = 1;
+        }
         return nullptr;
     }
     if (testClipboard.count(format)) GlobalFree(testClipboard.at(format));
@@ -201,7 +205,24 @@ static bool hasHistoryExclusion() {
 
 static bool lacksHistoryExclusion() {
     return !testClipboard.count(CF_EXCLUDE_MONITOR) && !testClipboard.count(CF_CAN_INCLUDE_IN_HISTORY) &&
-        !testClipboard.count(CF_CAN_UPLOAD_TO_CLOUD);
+        !testClipboard.count(CF_CAN_UPLOAD_TO_CLOUD) && !testClipboard.count(CF_VIEWER_IGNORE);
+}
+
+static const UINT privacyMarkers[] = {CF_EXCLUDE_MONITOR, CF_CAN_INCLUDE_IN_HISTORY, CF_CAN_UPLOAD_TO_CLOUD, CF_VIEWER_IGNORE};
+
+static void addMarker(UINT format, DWORD value, size_t bytes = sizeof(DWORD)) {
+    const Clipboard clipboard(nid.hWnd);
+    if (!clipboard) std::abort();
+    auto memory = makeClipboardData(&value, bytes);
+    if (!publishClipboardText(format, memory)) std::abort();
+}
+
+// True if exactly the given markers are present, each with its value.
+static bool hasMarkers(std::initializer_list<std::pair<UINT, DWORD>> expected) {
+    size_t count = 0;
+    for (UINT format : privacyMarkers) count += testClipboard.count(format);
+    return count == expected.size() && std::all_of(expected.begin(), expected.end(),
+        [](const std::pair<UINT, DWORD>& marker) { return clipboardDword(marker.first, marker.second); });
 }
 
 static LRESULT hookKey(DWORD vk, bool down) {
@@ -492,8 +513,53 @@ int main() {
     }
     require(!OpenKeyHelper::quickConvert() && testClipboard.empty() && !clipboardOpen, "empty clipboard is a no-op");
     require(OpenKeyHelper::setClipboardText(L"ABC") && hasHistoryExclusion() && OpenKeyHelper::quickConvert() &&
-        clipboardText<wchar_t>(CF_UNICODETEXT) == L"abc" && lacksHistoryExclusion(),
-        "Quick Convert output stays eligible for clipboard history");
+        clipboardText<wchar_t>(CF_UNICODETEXT) == L"abc" && hasHistoryExclusion() && testClipboard.size() == 4,
+        "Quick Convert keeps typing text out of clipboard history");
+    for (UINT format : privacyMarkers) {
+        seedClipboard(L"SECRET", "SECRET");
+        addMarker(format, 0);
+        require(OpenKeyHelper::quickConvert() && clipboardText<wchar_t>(CF_UNICODETEXT) == L"secret" &&
+            clipboardText<char>(CF_HTML) == "secret" && hasMarkers({{format, 0}}) && testClipboard.size() == 3,
+            "Quick Convert keeps each privacy marker");
+    }
+    seedClipboard(L"SECRET");
+    addMarker(CF_EXCLUDE_MONITOR, 0);
+    addMarker(CF_CAN_INCLUDE_IN_HISTORY, 0);
+    addMarker(CF_CAN_UPLOAD_TO_CLOUD, 1);
+    addMarker(CF_VIEWER_IGNORE, 0);
+    require(OpenKeyHelper::quickConvert() && clipboardText<wchar_t>(CF_UNICODETEXT) == L"secret" &&
+        hasMarkers({{CF_EXCLUDE_MONITOR, 0}, {CF_CAN_INCLUDE_IN_HISTORY, 0}, {CF_CAN_UPLOAD_TO_CLOUD, 1},
+            {CF_VIEWER_IGNORE, 0}}), "Quick Convert keeps combined markers and their values");
+    seedClipboard(L"SECRET");
+    {
+        const Clipboard clipboard(nid.hWnd);
+        testClipboard[CF_CAN_UPLOAD_TO_CLOUD] = GlobalAlloc(GMEM_MOVEABLE, 0);
+    }
+    require(OpenKeyHelper::quickConvert() && clipboardText<wchar_t>(CF_UNICODETEXT) == L"secret" &&
+        hasMarkers({{CF_CAN_UPLOAD_TO_CLOUD, 0}}), "unreadable privacy marker becomes the most restrictive value");
+
+    seedClipboard(L"SECRET", "SECRET");
+    addMarker(CF_CAN_INCLUDE_IN_HISTORY, 0);
+    changeOnOpen = openCount + 2;
+    require(!OpenKeyHelper::quickConvert() && clipboardText<wchar_t>(CF_UNICODETEXT) == L"SECRET" &&
+        hasMarkers({{CF_CAN_INCLUDE_IN_HISTORY, 0}}), "Quick Convert leaves newer protected contents alone");
+    failWrite = CF_HTML;
+    require(!OpenKeyHelper::quickConvert() && clipboardText<wchar_t>(CF_UNICODETEXT) == L"SECRET" &&
+        clipboardText<char>(CF_HTML) == "SECRET" && hasMarkers({{CF_CAN_INCLUDE_IN_HISTORY, 0}}),
+        "failed text write restores the source with its markers");
+    failWrite = CF_CAN_INCLUDE_IN_HISTORY;
+    require(!OpenKeyHelper::quickConvert() && clipboardText<wchar_t>(CF_UNICODETEXT) == L"SECRET" &&
+        clipboardText<char>(CF_HTML) == "SECRET" && hasMarkers({{CF_CAN_INCLUDE_IN_HISTORY, 0}}),
+        "failed marker write restores the protected source");
+    failWrite = CF_HTML;
+    failWriteTimes = 2;
+    require(!OpenKeyHelper::quickConvert() && clipboardText<wchar_t>(CF_UNICODETEXT) == L"SECRET" &&
+        !testClipboard.count(CF_HTML) && hasMarkers({{CF_CAN_INCLUDE_IN_HISTORY, 0}}),
+        "partial restore keeps markers with the restored text");
+    failWrite = CF_CAN_INCLUDE_IN_HISTORY;
+    failWriteTimes = 2;
+    require(!OpenKeyHelper::quickConvert() && testClipboard.empty(),
+        "failed marker restore clears the clipboard");
     startupValue = L"\"C:\\Old\\OpenKey64.exe\"";
     require(!OpenKeyHelper::isRunOnStartupRegistered(), "obsolete startup path rejected");
     startupValue = L"\"" + OpenKeyHelper::getFullPath() + L"\"";
