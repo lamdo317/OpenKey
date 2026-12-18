@@ -94,7 +94,6 @@ static void loadSettings() {
 	APP_GET_DATA(vTempOffSpelling, 0);
 	APP_GET_DATA(vQuickStartConsonant, 0);
 	APP_GET_DATA(vQuickEndConsonant, 0);
-	APP_GET_DATA(vSupportMetroApp, 0);
 	APP_GET_DATA(vCreateDesktopShortcut, 0);
 	APP_GET_DATA(vRememberCode, 1);
 	APP_GET_DATA(vOtherLanguage, 1);
@@ -268,17 +267,9 @@ static bool SendKeyCode(Uint32 data) {
 
 static bool SendBackspace() {
 	if (!submitKeys(backspaceEvent, 2)) return false;
-	if (vSupportMetroApp && OpenKeyHelper::getLastAppExecuteName().compare("ApplicationFrameHost.exe") == 0) {//Metro App
-		SendMessage(HWND_BROADCAST, WM_CHAR, VK_BACK, 0L);
-		SendMessage(HWND_BROADCAST, WM_CHAR, VK_BACK, 0L);
-	}
 	if (IS_DOUBLE_CODE(vCodeTable) && !_syncKey.empty()) {
 		if (_syncKey.back() > 1) {
 			if (!submitKeys(backspaceEvent, 2)) return false;
-			if (vSupportMetroApp && OpenKeyHelper::getLastAppExecuteName().compare("ApplicationFrameHost.exe") == 0) {//Metro App
-				SendMessage(HWND_BROADCAST, WM_CHAR, VK_BACK, 0L);
-				SendMessage(HWND_BROADCAST, WM_CHAR, VK_BACK, 0L);
-			}
 		}
 		_syncKey.pop_back();
 	}
@@ -670,10 +661,6 @@ VOID CALLBACK winEventProcCallback(HWINEVENTHOOK hWinEventHook, DWORD dwEvent, H
 			} else {
 				saveSmartSwitchKeyData();
 			}
-		}
-		if (vSupportMetroApp && exe.compare("ApplicationFrameHost.exe") == 0) {//Metro App
-			SendMessage(HWND_BROADCAST, WM_CHAR, VK_BACK, 0L);
-			SendMessage(HWND_BROADCAST, WM_CHAR, VK_BACK, 0L);
 		}
 	}
 }

@@ -29,7 +29,6 @@
 #define IDS_STRING_MODERN_ICON          117
 #define IDS_STRING_CAPS_FIRST_CHAR      118
 #define IDS_STRING_SMART_SWITCH_KEY     119
-#define IDS_STRING_SUPPORT_METRO        120
 #define IDS_STRING_RUN_ON_STARTUP       121
 #define IDS_STRING_SHOW_ON_STARTUP      122
 #define IDS_STRING_CREATE_DESKTOP       123
@@ -161,7 +160,6 @@
 #define IDS_STRING_CTRL                 1052
 #define IDC_CHECK_FIX_CHROMIUM          1052
 #define IDS_STRING_ALT                  1053
-#define IDC_CHECK_SUPPORT_METRO_APP     1053
 #define IDS_STRING_SHIFT                1054
 #define IDS_STRING_WIN                  1055
 #define IDS_STRING_SWITCH_KEY           1056

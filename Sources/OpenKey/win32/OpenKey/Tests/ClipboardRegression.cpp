@@ -514,7 +514,6 @@ int main() {
     elevationState = 0;
     nid.hWnd = reinterpret_cast<HWND>(1);
     CF_HTML = 0xC001;
-    vSupportMetroApp = 0;
     vFixRecommendBrowser = 0;
     vKeyHookState state{};
     pData = &state;

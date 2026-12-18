@@ -47,7 +47,6 @@ int vTempOffOpenKey = 0;
 int vUseGrayIcon = 0;
 int vShowOnStartUp = 0;
 
-int vSupportMetroApp = 1;
 int vCreateDesktopShortcut = 0;
 //beta feature
 int vFixChromiumBrowser = 0; //new on version 2.0
@@ -208,7 +207,6 @@ void AppDelegate::onDefaultConfig() {
 	APP_SET_DATA(vUseGrayIcon, 0);
 	APP_SET_DATA(vShowOnStartUp, 1);
 
-	APP_SET_DATA(vSupportMetroApp, 1);
 	APP_SET_DATA(vRememberCode, 1);
 	APP_SET_DATA(vOtherLanguage, 1);
 	APP_SET_DATA(vTempOffOpenKey, 0);

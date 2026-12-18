@@ -192,8 +192,6 @@ void MainControlDialog::initDialog() {
 
 
 
-    checkSupportMetroApp = GetDlgItem(hTabPage3, IDC_CHECK_SUPPORT_METRO_APP);
-    createToolTip(checkSupportMetroApp, IDS_STRING_SUPPORT_METRO);
 
     checkUseClipboard = GetDlgItem(hTabPage3, IDC_CHECK_USE_CLIPBOARD);
     createToolTip(checkUseClipboard, IDS_STRING_USE_CLIPBOARD);
@@ -371,7 +369,6 @@ void MainControlDialog::fillData() {
     SendMessage(checkUseMacroInEnglish, BM_SETCHECK, vUseMacroInEnglishMode ? 1 : 0, 0);
 
     SendMessage(checkMacroAutoCaps, BM_SETCHECK, vAutoCapsMacro ? 1 : 0, 0);
-    SendMessage(checkSupportMetroApp, BM_SETCHECK, vSupportMetroApp ? 1 : 0, 0);
     SendMessage(checkCreateDesktopShortcut, BM_SETCHECK, vCreateDesktopShortcut ? 1 : 0, 0);
     SendMessage(checkUseClipboard, BM_SETCHECK, vSendKeyStepByStep ? 0 : 1, 0);
     SendMessage(checkFixChromium, BM_SETCHECK, vFixChromiumBrowser ? 1 : 0, 0);
@@ -530,10 +527,6 @@ void MainControlDialog::onCheckboxClicked(const HWND& hWnd) {
     else if (hWnd == checkQuickEndConsonant) {
         val = (int)SendMessage(hWnd, BM_GETCHECK, 0, 0);
         APP_SET_DATA(vQuickEndConsonant, val ? 1 : 0);
-    }
-    else if (hWnd == checkSupportMetroApp) {
-        val = (int)SendMessage(hWnd, BM_GETCHECK, 0, 0);
-        APP_SET_DATA(vSupportMetroApp, val ? 1 : 0);
     }
     else if (hWnd == checkMacroAutoCaps) {
         val = (int)SendMessage(hWnd, BM_GETCHECK, 0, 0);

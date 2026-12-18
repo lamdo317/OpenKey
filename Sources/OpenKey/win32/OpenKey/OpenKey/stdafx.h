@@ -77,7 +77,6 @@ extern int vUseSmartSwitchKey;
 extern int vUpperCaseFirstChar;
 extern int vUseGrayIcon;
 extern int vShowOnStartUp;
-extern int vSupportMetroApp;
 extern int vCreateDesktopShortcut;
 extern int vRememberCode;
 extern int vOtherLanguage;
