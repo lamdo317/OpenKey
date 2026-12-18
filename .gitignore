@@ -3,9 +3,7 @@
 ################################################################################
 
 /Sources/OpenKey/win32/OpenKey/.vs/OpenKey
-/Sources/OpenKey/win32/OpenKey/x64/Debug
-/Sources/OpenKey/win32/OpenKey/x64/Release
-/Sources/OpenKey/win32/OpenKey/OpenKey/x64/Debug
-/Sources/OpenKey/win32/OpenKey/OpenKey/x64/Release
-/Sources/OpenKey/win32/OpenKey/OpenKeyUpdate/x64/Release
+# Build output: Release\x86, Release\x64, Debug\x86, Debug\x64
+/Sources/OpenKey/win32/OpenKey/Release/
+/Sources/OpenKey/win32/OpenKey/Debug/
 /Sources/OpenKey/win32/OpenKey/Local/

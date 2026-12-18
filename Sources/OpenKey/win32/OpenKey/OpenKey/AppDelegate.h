@@ -28,7 +28,7 @@ private:
 public:
 	AppDelegate();
 	static AppDelegate* getInstance();
-	int run(HINSTANCE hInstance);
+	int run(HINSTANCE hInstance, const wchar_t* commandLine);
 	void createMainDialog();
 	void closeDialog(BaseDialog* dialog);
 public: //event
@@ -49,5 +49,6 @@ public: //event
 
 	void onControlPanel();
 	void onOpenKeyAbout();
+	void onRestartAsAdministrator(HWND owner);
 	void onOpenKeyExit();
 };

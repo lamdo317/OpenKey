@@ -176,14 +176,22 @@ void MainControlDialog::initDialog() {
     checkShowOnStartup = GetDlgItem(hTabPage3, IDC_CHECK_SHOW_ON_STARTUP);
     createToolTip(checkShowOnStartup, IDS_STRING_SHOW_ON_STARTUP);
 
+    checkRunWithWindows = GetDlgItem(hTabPage3, IDC_CHECK_RUN_WITH_WINDOWS);
+    createToolTip(checkRunWithWindows, IDS_STRING_RUN_ON_STARTUP);
+
+    HWND restartAsAdmin = GetDlgItem(hTabPage3, IDC_BUTTON_RESTART_AS_ADMIN);
+    if (OpenKeyHelper::isElevated()) {
+        SetWindowTextW(restartAsAdmin, L"Đang chạy với quyền quản trị");
+        EnableWindow(restartAsAdmin, FALSE);
+    } else {
+        SendMessage(restartAsAdmin, BCM_SETSHIELD, 0, TRUE);
+    }
 
     checkCreateDesktopShortcut = GetDlgItem(hTabPage3, IDC_CHECK_CHECK_CREATE_SHORTCUT);
     createToolTip(checkCreateDesktopShortcut, IDS_STRING_CREATE_DESKTOP);
 
 
 
-    checkSupportMetroApp = GetDlgItem(hTabPage3, IDC_CHECK_SUPPORT_METRO_APP);
-    createToolTip(checkSupportMetroApp, IDS_STRING_SUPPORT_METRO);
 
     checkUseClipboard = GetDlgItem(hTabPage3, IDC_CHECK_USE_CLIPBOARD);
     createToolTip(checkUseClipboard, IDS_STRING_USE_CLIPBOARD);
@@ -192,6 +200,14 @@ void MainControlDialog::initDialog() {
     createToolTip(checkFixChromium, IDS_STRING_FIX_CHROMIUM);
 
     /*------------end tab 3----------------*/
+
+    // Elevated OpenKey ignores macros, types directly and writes no files.
+    // The controls show the values in use; stored preferences stay unchanged.
+    if (OpenKeyHelper::isElevated()) {
+        for (const HWND control : {checkUseMacro, checkUseMacroInEnglish, checkMacroAutoCaps,
+                GetDlgItem(hTabPage2, IDC_BUTTON_MACRO_TABLE), checkUseClipboard, checkCreateDesktopShortcut})
+            EnableWindow(control, FALSE);
+    }
 
     SendDlgItemMessage(hDlg, IDBUTTON_OK, BM_SETIMAGE, IMAGE_ICON, (LPARAM)LoadIcon(hIns, MAKEINTRESOURCEW(IDI_ICON_OK_BUTTON)));
     SendDlgItemMessage(hDlg, ID_BTN_DEFAULT, BM_SETIMAGE, IMAGE_ICON, (LPARAM)LoadIcon(hIns, MAKEINTRESOURCEW(IDI_ICON_DEFAULT_BUTTON)));
@@ -229,8 +245,11 @@ INT_PTR MainControlDialog::eventProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM
         case IDC_BUTTON_MACRO_TABLE:
             AppDelegate::getInstance()->onMacroTable();
             break;
+        case IDC_BUTTON_RESTART_AS_ADMIN:
+            AppDelegate::getInstance()->onRestartAsAdministrator(hDlg);
+            break;
         case IDC_BUTTON_GO_SOURCE_CODE:
-            ShellExecute(NULL, _T("open"), _T("https://github.com/tuyenvm/OpenKey"), NULL, NULL, SW_SHOWNORMAL);
+            OpenKeyHelper::openLink(hDlg, L"https://github.com/tuyenvm/OpenKey");
             break;
         default:
             if (HIWORD(wParam) == CBN_SELCHANGE) {
@@ -259,11 +278,11 @@ INT_PTR MainControlDialog::eventProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM
         case NM_RETURN: {
             PNMLINK link = (PNMLINK)lParam;
             if (link->hdr.idFrom == IDC_SYSLINK_HOME_PAGE)
-                ShellExecute(NULL, _T("open"), _T("http://open-key.org"), NULL, NULL, SW_SHOWNORMAL);
+                OpenKeyHelper::openLink(hDlg, L"https://github.com/tuyenvm/OpenKey");
             else if (link->hdr.idFrom == IDC_SYSLINK_FANPAGE)
-                ShellExecute(NULL, _T("open"), _T("https://www.facebook.com/OpenKeyVN"), NULL, NULL, SW_SHOWNORMAL);
+                OpenKeyHelper::openLink(hDlg, L"https://www.facebook.com/OpenKeyVN");
             else if (link->hdr.idFrom == IDC_SYSLINK_AUTHOR_EMAIL)
-                ShellExecute(NULL, _T("open"), _T("mailto:maivutuyen.91@gmail.com"), NULL, NULL, SW_SHOWNORMAL);
+                OpenKeyHelper::openLink(hDlg, L"mailto:maivutuyen.91@gmail.com");
             break;
         }
         }
@@ -330,6 +349,8 @@ void MainControlDialog::fillData() {
     SendMessage(checkModernOrthorgraphy, BM_SETCHECK, vUseModernOrthography ? 1 : 0, 0);
     SendMessage(checkFixRecommendBrowser, BM_SETCHECK, vFixRecommendBrowser ? 1 : 0, 0);
     SendMessage(checkShowOnStartup, BM_SETCHECK, vShowOnStartUp ? 1 : 0, 0);
+    SendMessage(checkRunWithWindows, BM_SETCHECK,
+        OpenKeyHelper::isRunOnStartupRegistered() ? BST_CHECKED : BST_UNCHECKED, 0);
     SendMessage(checkSpelling, BM_SETCHECK, vCheckSpelling ? 1 : 0, 0);
     SendMessage(checkRestoreIfWrongSpelling, BM_SETCHECK, vRestoreIfWrongSpelling ? 1 : 0, 0);
     SendMessage(checkModernIcon, BM_SETCHECK, vUseGrayIcon ? 1 : 0, 0);
@@ -348,7 +369,6 @@ void MainControlDialog::fillData() {
     SendMessage(checkUseMacroInEnglish, BM_SETCHECK, vUseMacroInEnglishMode ? 1 : 0, 0);
 
     SendMessage(checkMacroAutoCaps, BM_SETCHECK, vAutoCapsMacro ? 1 : 0, 0);
-    SendMessage(checkSupportMetroApp, BM_SETCHECK, vSupportMetroApp ? 1 : 0, 0);
     SendMessage(checkCreateDesktopShortcut, BM_SETCHECK, vCreateDesktopShortcut ? 1 : 0, 0);
     SendMessage(checkUseClipboard, BM_SETCHECK, vSendKeyStepByStep ? 0 : 1, 0);
     SendMessage(checkFixChromium, BM_SETCHECK, vFixChromiumBrowser ? 1 : 0, 0);
@@ -377,11 +397,8 @@ void MainControlDialog::onComboBoxSelected(const HWND& hCombobox, const int& com
         APP_SET_DATA(vInputType, (int)SendMessage(hCombobox, CB_GETCURSEL, 0, 0));
     }
     else if (hCombobox == comboBoxTableCode) {
-        APP_SET_DATA(vCodeTable, (int)SendMessage(hCombobox, CB_GETCURSEL, 0, 0));
-        if (vRememberCode) {
-            setAppInputMethodStatus(OpenKeyHelper::getFrontMostAppExecuteName(), vLanguage | (vCodeTable << 1));
-            saveSmartSwitchKeyData();
-        }
+        //same path as the tray menu: saves, remembers per app, converts macros
+        AppDelegate::getInstance()->onTableCode((int)SendMessage(hCombobox, CB_GETCURSEL, 0, 0));
     }
     SystemTrayHelper::updateData();
 }
@@ -447,6 +464,14 @@ void MainControlDialog::onCheckboxClicked(const HWND& hWnd) {
         val = (int)SendMessage(hWnd, BM_GETCHECK, 0, 0);
         APP_SET_DATA(vShowOnStartUp, val ? 1 : 0);
     }
+    else if (hWnd == checkRunWithWindows) {
+        const bool enabled = SendMessage(hWnd, BM_GETCHECK, 0, 0) == BST_CHECKED;
+        if (!OpenKeyHelper::setRunOnStartup(enabled)) {
+            SendMessage(hWnd, BM_SETCHECK,
+                OpenKeyHelper::isRunOnStartupRegistered() ? BST_CHECKED : BST_UNCHECKED, 0);
+            MessageBox(hDlg, L"Không thể thay đổi cài đặt khởi động cùng Windows.", L"OpenKey", MB_OK | MB_ICONERROR);
+        }
+    }
     else if (hWnd == checkSpelling) {
         val = (int)SendMessage(hWnd, BM_GETCHECK, 0, 0);
         APP_SET_DATA(vCheckSpelling, val ? 1 : 0);
@@ -503,10 +528,6 @@ void MainControlDialog::onCheckboxClicked(const HWND& hWnd) {
         val = (int)SendMessage(hWnd, BM_GETCHECK, 0, 0);
         APP_SET_DATA(vQuickEndConsonant, val ? 1 : 0);
     }
-    else if (hWnd == checkSupportMetroApp) {
-        val = (int)SendMessage(hWnd, BM_GETCHECK, 0, 0);
-        APP_SET_DATA(vSupportMetroApp, val ? 1 : 0);
-    }
     else if (hWnd == checkMacroAutoCaps) {
         val = (int)SendMessage(hWnd, BM_GETCHECK, 0, 0);
         APP_SET_DATA(vAutoCapsMacro, val ? 1 : 0);
@@ -515,8 +536,17 @@ void MainControlDialog::onCheckboxClicked(const HWND& hWnd) {
         val = (int)SendMessage(hWnd, BM_GETCHECK, 0, 0);
         APP_SET_DATA(vCreateDesktopShortcut, val ? 1 : 0);
         //create desktop shortcut
-        if (val)
-            OpenKeyManager::createDesktopShortcut();
+        if (val) {
+            const HRESULT hr = OpenKeyManager::createDesktopShortcut();
+            if (FAILED(hr)) {
+                wchar_t code[16];
+                swprintf_s(code, L"0x%08lX", (unsigned long)hr);
+                MessageBoxW(hDlg, (wstring(L"Không thể tạo biểu tượng trên màn hình. Mã lỗi Windows: ") + code).c_str(),
+                    L"OpenKey", MB_OK | MB_ICONERROR);
+                SendMessage(hWnd, BM_SETCHECK, BST_UNCHECKED, 0);
+                APP_SET_DATA(vCreateDesktopShortcut, 0);
+            }
+        }
     }
     else if (hWnd == checkRememberTableCode) {
         val = (int)SendMessage(hWnd, BM_GETCHECK, 0, 0);

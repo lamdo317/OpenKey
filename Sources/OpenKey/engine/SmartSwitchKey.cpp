@@ -16,6 +16,16 @@ static map<string, Int8> _smartSwitchKeyData;
 static string _cacheKey = ""; //use cache for faster
 static Int8 _cacheData = 0; //use cache for faster
 
+// The saved format stores each identifier's length in one byte and the record count in two.
+static const size_t MAX_ID_BYTES = 255;
+static const size_t MAX_RECORDS = 65535;
+
+// Only identifiers that fit the saved format are remembered; others last until the next app switch.
+static bool canRemember(const string& bundleId) {
+    if (bundleId.size() > MAX_ID_BYTES) return false;
+    return _smartSwitchKeyData.count(bundleId) != 0 || _smartSwitchKeyData.size() < MAX_RECORDS;
+}
+
 void initSmartSwitchKey(const Byte* pData, const int& size) {
     _smartSwitchKeyData.clear();
     _cacheKey.clear();
@@ -39,18 +49,17 @@ void initSmartSwitchKey(const Byte* pData, const int& size) {
 }
 
 void getSmartSwitchKeySaveData(vector<Byte>& outData) {
-    outData.clear();
-    Uint16 count = (Uint16)_smartSwitchKeyData.size();
-    outData.push_back((Byte)count);
-    outData.push_back((Byte)(count>>8));
-    
+    outData.assign(2, 0);
+    Uint16 count = 0;
     for (std::map<string, Int8>::iterator it = _smartSwitchKeyData.begin(); it != _smartSwitchKeyData.end(); ++it) {
+        if (it->first.length() > MAX_ID_BYTES || count == MAX_RECORDS) continue;
         outData.push_back((Byte)it->first.length());
-        for (int j = 0; j < it->first.length(); j++) {
-            outData.push_back(it->first[j]);
-        }
+        outData.insert(outData.end(), it->first.begin(), it->first.end());
         outData.push_back(it->second);
+        count++;
     }
+    outData[0] = (Byte)count;
+    outData[1] = (Byte)(count>>8);
 }
 
 int getAppInputMethodStatus(const string& bundleId, const int& currentInputMethod) {
@@ -64,12 +73,14 @@ int getAppInputMethodStatus(const string& bundleId, const int& currentInputMetho
     }
     _cacheKey = bundleId;
     _cacheData = currentInputMethod;
-    _smartSwitchKeyData[bundleId] = _cacheData;
+    if (canRemember(bundleId))
+        _smartSwitchKeyData[bundleId] = _cacheData;
     return -1;
 }
 
 void setAppInputMethodStatus(const string& bundleId, const int& language) {
-    _smartSwitchKeyData[bundleId] = language;
+    if (canRemember(bundleId))
+        _smartSwitchKeyData[bundleId] = language;
     _cacheKey = bundleId;
     _cacheData = language;
 }

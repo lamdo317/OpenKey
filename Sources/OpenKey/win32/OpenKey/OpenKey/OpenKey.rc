@@ -138,7 +138,8 @@ STYLE DS_SETFONT | DS_MODALFRAME | DS_FIXEDSYS | DS_CENTER | WS_POPUP | WS_CAPTI
 CAPTION "Thiết lập gõ tắt - OpenKey"
 FONT 8, "MS Shell Dlg", 400, 0, 0x1
 BEGIN
-    CONTROL         "",IDC_LIST_MACRO_DATA,"SysListView32",LVS_REPORT | LVS_SINGLESEL | LVS_ALIGNLEFT | LVS_NOCOLUMNHEADER | WS_BORDER | WS_TABSTOP,7,41,401,186
+    CONTROL         "",IDC_LIST_MACRO_DATA,"SysListView32",LVS_REPORT | LVS_SINGLESEL | LVS_ALIGNLEFT | LVS_NOCOLUMNHEADER | WS_BORDER | WS_TABSTOP,7,41,401,166
+    LTEXT           "Không nên lưu mật khẩu hay thông tin bí mật trong gõ tắt: dữ liệu gõ tắt và tập tin xuất ra đều không được mã hóa.",IDC_STATIC,7,211,401,16,SS_NOPREFIX
     LTEXT           "Từ gõ tắt",IDC_STATIC,7,6,30,8
     LTEXT           "Nội dung đầy đủ",IDC_STATIC,90,6,53,8
     EDITTEXT        IDC_EDIT_MACRO_NAME,7,18,72,14,ES_AUTOHSCROLL
@@ -235,16 +236,17 @@ EXSTYLE WS_EX_TRANSPARENT
 FONT 8, "MS Shell Dlg", 400, 0, 0x1
 BEGIN
     CONTROL         "Bật bảng này khi khởi động",IDC_CHECK_SHOW_ON_STARTUP,
-                    "Button",BS_AUTOCHECKBOX | WS_TABSTOP,7,50,122,10
-    CONTROL         "Biểu tượng hiện đại",IDC_CHECK_MODERN_ICON,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,7,69,103,10
+                    "Button",BS_AUTOCHECKBOX | WS_TABSTOP,7,31,122,10
+    CONTROL         "Biểu tượng hiện đại",IDC_CHECK_MODERN_ICON,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,7,50,103,10
+    CONTROL         "Khởi động cùng Windows",IDC_CHECK_RUN_WITH_WINDOWS,
+                    "Button",BS_AUTOCHECKBOX | WS_TABSTOP,7,69,119,10
     CONTROL         "Tạo biểu tượng trên Desktop",IDC_CHECK_CHECK_CREATE_SHORTCUT,
-                    "Button",BS_AUTOCHECKBOX | WS_TABSTOP,7,31,119,10
+                    "Button",BS_AUTOCHECKBOX | WS_TABSTOP,7,12,119,10
     CONTROL         "Sửa lỗi trên Chromium (beta)",IDC_CHECK_FIX_CHROMIUM,
                     "Button",BS_AUTOCHECKBOX | WS_TABSTOP,151,12,119,10
     CONTROL         "Dùng Clipboard để gửi phím",IDC_CHECK_USE_CLIPBOARD,
                     "Button",BS_AUTOCHECKBOX | WS_TABSTOP,151,50,119,10
-    CONTROL         "Hỗ trợ ứng dụng Metro",IDC_CHECK_SUPPORT_METRO_APP,
-                    "Button",BS_AUTOCHECKBOX | WS_TABSTOP,7,12,119,10
+    PUSHBUTTON      "Khởi động lại với quyền quản trị",IDC_BUTTON_RESTART_AS_ADMIN,151,86,126,16
 END
 
 IDD_DIALOG_OLD DIALOGEX 0, 0, 316, 268
@@ -264,8 +266,8 @@ BEGIN
     ICON            IDI_APP_ICON,IDC_STATIC,10,13,20,20
     LTEXT           "OpenKey - Bộ gõ Tiếng Việt nguồn mở đa nền tảng",IDC_STATIC_APP_TITLE,39,9,206,8,SS_NOPREFIX
     LTEXT           "Trang chủ",IDC_STATIC_APP_TITLE2,39,19,37,8,SS_NOPREFIX
-    CONTROL         "<a>https://open-key.org</a>",IDC_SYSLINK_HOME_PAGE,
-                    "SysLink",WS_TABSTOP,81,19,101,10
+    CONTROL         "<a>https://github.com/tuyenvm/OpenKey</a>",IDC_SYSLINK_HOME_PAGE,
+                    "SysLink",WS_TABSTOP,81,19,184,10
     LTEXT           "Facebook",IDC_STATIC_APP_TITLE3,39,29,37,8,SS_NOPREFIX
     CONTROL         "<a>https://www.facebook.com/OpenKeyVN</a>",IDC_SYSLINK_FANPAGE,
                     "SysLink",WS_TABSTOP,81,29,184,10
@@ -458,7 +460,7 @@ BEGIN
     IDS_STRING_RESTORE_IF_WRONG_SPELLING 
                             "Từ nào sai Tiếng Việt thì tự động phục hồi lại những phím đã gõ"
     IDS_STRING_USE_CLIPBOARD 
-                            "Nếu có ứng dụng nào không thể gõ Tiếng Việt, hãy bật tính năng này lên. Bình thường thì không nên dùng tính năng này."
+                            "Dùng Clipboard khi trống hoặc còn chứa dữ liệu do bộ gõ tạo. Nếu bạn đã sao chép nội dung khác, OpenKey sẽ gửi từng phím để giữ nội dung đó.\n\nLưu ý: chữ vừa gõ và nội dung gõ tắt vẫn nằm trong Clipboard sau khi dán, nên các chương trình khác trên máy có thể đọc được. Chúng không được lưu vào lịch sử Clipboard hay đồng bộ sang thiết bị khác. Trong ô mật khẩu chuẩn của Windows, OpenKey luôn gửi từng phím."
     IDS_STRING_ALLOW_ZWFJ   "Vẫn cho phép dùng các chữ z w f j làm phụ âm khi có bật tính năng kiểm tra chính tả"
     IDS_STRING_TEMP_OFF_SPELLING 
                             "Tạm tắt kiểm tra chính tả khi gõ một từ nào đó như từ Đắk Lắk, Krông,... Kiểm tra chính tả sẽ phục hồi trở lại cho từ tiếp theo"
@@ -467,8 +469,7 @@ BEGIN
                             "Tự động viết hoa sau dấu chấm ngắt câu và sau khi xuống dòng"
     IDS_STRING_SMART_SWITCH_KEY 
                             "Bạn đang sử dụng Chrome và dùng chế độ gõ Tiếng Việt, bạn chuyển qua Command Prompt và chuyển chế độ gõ qua Tiếng Anh, OpenKey sẽ tự ghi nhớ thao tác cho bạn, khi bạn chuyển về lại Chrome, OpenKey sẽ tự chuyển sang chế độ Tiếng Việt, sau đó nếu lại quay lại Command Prompt, OpenKey cũng sẽ tự đổi qua chế độ Tiếng Anh"
-    IDS_STRING_SUPPORT_METRO 
-                            "Hỗ trợ các ứng dụng Metro như Facebook Messenger, Instargram,..."
+    IDS_STRING_RUN_ON_STARTUP "Tự chạy OpenKey khi bạn đăng nhập Windows"
     IDS_STRING_SHOW_ON_STARTUP "Hiện bảng điều khiển mỗi lần chạy OpenKey"
     IDS_STRING_CREATE_DESKTOP 
                             "Tạo biểu tượng OpenKey ở Desktop để có thể tìm thấy nhanh khi cần thiết"

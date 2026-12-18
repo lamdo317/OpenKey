@@ -65,6 +65,43 @@ static void convert(const string& str, vector<Uint32>& outData) {
     }
 }
 
+// Macros are typed into other applications, where a control character can act
+// as a keystroke (a carriage return can submit a terminal command). Shortcuts
+// allow none. Expansions allow tab and, unless they come from an import file,
+// line breaks, which are stored as "\n". Cleans text in place; false if the
+// text is empty, not valid UTF-8 or breaks these rules.
+static bool cleanMacroText(string& text, bool isExpansion, bool allowLineBreaks) {
+    if (text.empty() || text.find('\0') != string::npos) return false;
+    wstring wide;
+    try {
+        wide = utf8ToWideString(text);
+        if (wideStringToUtf8(wide) != text) return false;
+    } catch (const std::range_error&) {
+        return false;
+    }
+    wstring clean;
+    clean.reserve(wide.size());
+    for (size_t i = 0; i < wide.size(); i++) {
+        const wchar_t ch = wide[i];
+        if (ch == L'\r' || ch == L'\n') {
+            if (!isExpansion || !allowLineBreaks) return false;
+            if (ch == L'\r' && i + 1 < wide.size() && wide[i + 1] == L'\n') i++;
+            clean.push_back(L'\n');
+        } else if (ch == L'\t') {
+            if (!isExpansion) return false;
+            clean.push_back(ch);
+        } else if (ch < 0x20 || (ch >= 0x7F && ch <= 0x9F)) { // C0, DEL and C1 controls
+            return false;
+        } else {
+            clean.push_back(ch);
+        }
+    }
+    text = wideStringToUtf8(clean);
+    return true;
+}
+
+static bool insertMacro(map<vector<Uint32>, MacroData>& entries, bool overwrite, string macroText, string macroContent, bool allowLineBreaks);
+
 /**
  * data structure:
  * byte 0 and 1: macro count
@@ -99,20 +136,9 @@ void initMacroMap(const Byte* pData, const int& size) {
         if (macroContentSize > size - cursor) return;
         string macroContent((char*)pData + cursor, macroContentSize);
         cursor += macroContentSize;
-        
-        MacroData data;
-        data.macroText = macroText;
-        data.macroContent = macroContent;
-        
-        vector<Uint32> key;
-        try {
-            convert(macroText, key);
-            convert(macroContent, data.macroContentCode);
-        } catch (const std::range_error&) {
-            continue; // Ignore malformed UTF-8 in saved macros.
-        }
-        
-        macroMap[key] = data;
+
+        // Saved settings can be changed by other programs: skip entries that break the macro rules.
+        insertMacro(macroMap, true, macroText, macroContent, true);
     }
 }
 
@@ -220,23 +246,29 @@ void getAllMacro(vector<vector<Uint32>>& keys, vector<string>& macroTexts, vecto
     }
 }
 
-bool addMacro(const string& macroText, const string& macroContent) {
+static bool insertMacro(map<vector<Uint32>, MacroData>& entries, bool overwrite, string macroText, string macroContent, bool allowLineBreaks) {
+    if (!cleanMacroText(macroText, false, false) || !cleanMacroText(macroContent, true, allowLineBreaks))
+        return false;
     // The saved format uses one byte for the shortcut length and two for its expansion.
     if (macroText.size() > 255 || macroContent.size() > 65535) return false;
     vector<Uint32> key;
     convert(macroText, key);
-    if (macroMap.find(key) == macroMap.end()) { //add new macro
-        if (macroMap.size() >= 65535) return false;
+    if (entries.find(key) == entries.end()) { //add new macro
+        if (entries.size() >= 65535) return false;
         MacroData data;
         data.macroText = macroText;
         data.macroContent = macroContent;
         convert(macroContent, data.macroContentCode);
-        macroMap[key] = data;
-    } else { //edit this macro
-        macroMap[key].macroContent = macroContent;
-        convert(macroContent, macroMap[key].macroContentCode);
+        entries[key] = data;
+    } else if (overwrite) { //edit this macro
+        entries[key].macroContent = macroContent;
+        convert(macroContent, entries[key].macroContentCode);
     }
     return true;
+}
+
+bool addMacro(const string& macroText, const string& macroContent) {
+    return insertMacro(macroMap, true, macroText, macroContent, true);
 }
 
 bool deleteMacro(const string& macroText) {
@@ -255,49 +287,63 @@ void onTableCodeChange() {
     }
 }
 
-void saveToFile(const string& path) {
-    ofstream myfile;
-    myfile.open(path.c_str());
-    myfile << ";Compatible OpenKey Macro Data file for UniKey*** version=1 ***\n";
-    for (std::map<vector<Uint32>, MacroData>::iterator it = macroMap.begin(); it != macroMap.end(); ++it) {
-        myfile <<it->second.macroText << ":" << it->second.macroContent<<"\n";
-    }
-    myfile.close();
-}
-
-void readFromFile(const string& path, const bool& append) {
-    ifstream myfile(path.c_str());
-    string line;
-    int k = 0;
-    size_t pos = 0;
-    string name, content;
-    if (myfile.is_open()) {
-        if (!append) {
-            macroMap.clear();
-        }
-        while (getline (myfile,line) ) {
-            k++;
-            if (k == 1) continue;
-            pos = line.find(":");
-            if (string::npos != pos) {
-                name = line.substr(0, pos);
-                content = line.substr(pos + 1, line.length() - pos - 1);
-				while (name.compare("") == 0 && content.compare("") != 0) {
-					pos = content.find(":");
-					if (string::npos != pos) {
-						name += ":";
-						name += content.substr(0, pos);
-						content = content.substr(pos + 1, line.length() - pos - 1);
-					} else {
-						break;
-					}
-				}
-
-                if (name.compare("") != 0 && !hasMacro(name)) {
-                    addMacro(name, content);
-                }
+int saveToFile(const string& path) {
+    try {
+#ifdef _WIN32
+        ofstream myfile(utf8ToWideString(path).c_str());
+#else
+        ofstream myfile(path.c_str());
+#endif
+        myfile << ";Compatible OpenKey Macro Data file for UniKey*** version=1 ***\n";
+        int skipped = 0;
+        for (std::map<vector<Uint32>, MacroData>::iterator it = macroMap.begin(); it != macroMap.end(); ++it) {
+            // The file holds one macro per line, so a multi-line expansion cannot be written.
+            if (it->second.macroContent.find('\n') != string::npos) {
+                skipped++;
+                continue;
             }
+            myfile << it->second.macroText << ":" << it->second.macroContent << "\n";
         }
         myfile.close();
+        return myfile ? skipped : -1;
+    } catch (const std::range_error&) {
+        return -1;
+    }
+}
+
+bool readFromFile(const string& path, const bool& append) {
+    try {
+#ifdef _WIN32
+        ifstream input(utf8ToWideString(path).c_str(), ios::binary);
+#else
+        ifstream input(path.c_str(), ios::binary);
+#endif
+        string line;
+        if (!getline(input, line)) return false;
+        if (line.compare(0, 3, "\xEF\xBB\xBF") == 0) line.erase(0, 3);
+        // Both OpenKey and UniKey exports start with a comment identifying UniKey.
+        if (line.empty() || line[0] != ';' || line.find("UniKey") == string::npos)
+            return false;
+
+        decltype(macroMap) pending;
+        if (append) pending = macroMap;
+        bool found = false;
+        while (getline(input, line)) {
+            if (!line.empty() && line.back() == '\r') line.pop_back();
+            if (line.empty()) continue;
+            // A shortcut may itself start with a colon.
+            const size_t separator = line.find(':', 1);
+            if (separator == string::npos || line.size() > 255 + 1 + 65535)
+                return false;
+            // The file has one macro per line, so a carriage return left inside a line is rejected.
+            if (!insertMacro(pending, false, line.substr(0, separator), line.substr(separator + 1), false))
+                return false;
+            found = true;
+        }
+        if (!found || input.bad() || !input.eof()) return false;
+        macroMap.swap(pending);
+        return true;
+    } catch (const std::range_error&) {
+        return false;
     }
 }

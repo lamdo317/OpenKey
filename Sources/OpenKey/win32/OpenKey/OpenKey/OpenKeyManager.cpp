@@ -30,7 +30,7 @@ static vector<LPCTSTR> _tableCode = {
 
 /*-----------------------------------------------------------------------*/
 
-extern void OpenKeyInit();
+extern bool OpenKeyInit();
 extern void OpenKeyFree();
 
 unsigned short  OpenKeyManager::_lastKeyCode = 0;
@@ -43,37 +43,64 @@ vector<LPCTSTR>& OpenKeyManager::getTableCode() {
 	return _tableCode;
 }
 
-void OpenKeyManager::initEngine() {
-	OpenKeyInit();
+bool OpenKeyManager::initEngine() {
+	return OpenKeyInit();
 }
 
 void OpenKeyManager::freeEngine() {
 	OpenKeyFree();
 }
 
-void OpenKeyManager::createDesktopShortcut() {
-	CoInitialize(NULL);
-	IShellLink* pShellLink = NULL;
-	HRESULT hres;
-	hres = CoCreateInstance(CLSID_ShellLink, NULL, CLSCTX_ALL,
-							IID_IShellLink, (void**)&pShellLink);
-	if (SUCCEEDED(hres)) {
-		wstring path = OpenKeyHelper::getFullPath();
-		pShellLink->SetPath(path.c_str());
-		pShellLink->SetDescription(_T("OpenKey - Bộ gõ Tiếng Việt"));
-		pShellLink->SetIconLocation(path.c_str(), 0);
+static HRESULT saveDesktopShortcut() {
+	PWSTR desktop = nullptr;
+	HRESULT hr = SHGetKnownFolderPath(FOLDERID_Desktop, KF_FLAG_DEFAULT, nullptr, &desktop);
+	if (FAILED(hr)) {
+		CoTaskMemFree(desktop); // set to null on failure, but freeing null is allowed
+		return hr;
+	}
+	const wstring savePath = wstring(desktop) + L"\\OpenKey.lnk";
+	CoTaskMemFree(desktop);
+	// IPersistFile::Save cuts a longer path to MAX_PATH - 1 characters, saves under
+	// that name and still reports success.
+	if (savePath.size() >= MAX_PATH)
+		return HRESULT_FROM_WIN32(ERROR_FILENAME_EXCED_RANGE);
+	const wstring target = OpenKeyHelper::getFullPath();
+	if (target.empty())
+		return E_FAIL;
 
-		IPersistFile* pPersistFile;
-		hres = pShellLink->QueryInterface(IID_IPersistFile, (void**)&pPersistFile);
-
-		if (SUCCEEDED(hres)) {
-			wchar_t desktopPath[MAX_PATH + 1];
-			wchar_t savePath[MAX_PATH + 10];
-			SHGetFolderPath(NULL, CSIDL_DESKTOP, NULL, 0, desktopPath);
-			wsprintf(savePath, _T("%s\\OpenKey.lnk"), desktopPath);
-			hres = pPersistFile->Save(savePath, TRUE);
-			pPersistFile->Release();
-			pShellLink->Release();
+	IShellLinkW* link = nullptr;
+	hr = CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&link));
+	if (FAILED(hr))
+		return hr;
+	hr = link->SetPath(target.c_str());
+	if (SUCCEEDED(hr))
+		hr = link->SetDescription(L"OpenKey - Bộ gõ Tiếng Việt");
+	if (SUCCEEDED(hr))
+		hr = link->SetIconLocation(target.c_str(), 0);
+	if (SUCCEEDED(hr)) {
+		IPersistFile* file = nullptr;
+		hr = link->QueryInterface(IID_PPV_ARGS(&file));
+		if (SUCCEEDED(hr)) {
+			hr = file->Save(savePath.c_str(), TRUE);
+			file->Release();
 		}
 	}
+	link->Release();
+	return hr;
+}
+
+HRESULT OpenKeyManager::createDesktopShortcut() {
+	// An elevated write to the user's desktop can be redirected by that user's
+	// unelevated processes.
+	if (OpenKeyHelper::isElevated())
+		return S_FALSE;
+	// S_FALSE: COM was already initialized on this thread, which still needs a
+	// matching CoUninitialize. RPC_E_CHANGED_MODE: usable, but not ours to release.
+	const HRESULT init = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+	if (FAILED(init) && init != RPC_E_CHANGED_MODE)
+		return init;
+	const HRESULT hr = saveDesktopShortcut();
+	if (SUCCEEDED(init))
+		CoUninitialize();
+	return hr;
 }

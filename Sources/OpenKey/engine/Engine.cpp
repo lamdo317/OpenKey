@@ -119,6 +119,35 @@ static bool _useSpellCheckingBefore;
 static bool _hasHandleQuickConsonant;
 static bool _willTempOffEngine = false;
 
+/**
+ * Backspace history (_typingStates) keeps at most this many entries. Words, runs of
+ * spaces and runs of punctuation are one entry each, so 32 entries is about 16 words.
+ * Older entries are zeroed and dropped; Backspace simply stops bringing words back there.
+ */
+static const size_t MAX_TYPING_STATES = 32;
+static bool _keepHistory = true; //false in sensitive fields: words are zeroed when they end
+
+// Zero memory that held typed text. The writes are volatile so that the compiler
+// cannot drop them as dead stores before the memory is reused or freed.
+static void wipe(Uint32* data, const size_t& count) {
+    volatile Uint32* target = data;
+    for (size_t n = 0; n < count; n++)
+        target[n] = 0;
+}
+
+static void wipe(vector<Uint32>& data) {
+    data.resize(data.capacity()); //pop_back leaves old values in the spare capacity
+    wipe(data.data(), data.size());
+    data.clear();
+}
+
+static void wipeTypingStates() {
+    for (vector<Uint32>& state : _typingStates)
+        wipe(state);
+    _typingStates.clear();
+    wipe(_typingStatesData);
+}
+
 //function prototype
 void findAndCalculateVowel(const bool& forGrammar=false);
 void insertMark(const Uint32& markMask, const bool& canModifyFlag=true);
@@ -136,9 +165,8 @@ void* vKeyInit() {
     _index = 0;
     _stateIndex = 0;
     _useSpellCheckingBefore = vCheckSpelling;
-    _typingStatesData.clear();
-    _typingStates.clear();
-    _longWordHelper.clear();
+    wipeTypingStates();
+    wipe(_longWordHelper);
     return &HookState;
 }
 
@@ -378,6 +406,21 @@ void insertState(const Uint16& keyCode, const bool& isCaps) {
     }
 }
 
+// Move _typingStatesData into the history (no copy), then drop the oldest entries past
+// the limit. With history off the entry is zeroed instead.
+static void pushTypingState() {
+    if (!_keepHistory) {
+        wipe(_typingStatesData);
+        return;
+    }
+    _typingStates.push_back(std::move(_typingStatesData));
+    _typingStatesData.clear(); //moved from: make it empty, not unspecified
+    while (_typingStates.size() > MAX_TYPING_STATES) {
+        wipe(_typingStates.front());
+        _typingStates.pop_front();
+    }
+}
+
 void saveWord() {
     //save word history
     if (hCode != vReplaceMaro) {
@@ -386,13 +429,12 @@ void saveWord() {
                 _typingStatesData.clear();
                 for (i = 0; i < _longWordHelper.size(); i++) {
                     if (i != 0 && i % MAX_BUFF == 0) { //save if overflow
-                        _typingStates.push_back(_typingStatesData);
-                        _typingStatesData.clear();
+                        pushTypingState();
                     }
                     _typingStatesData.push_back(_longWordHelper[i]);
                 }
-                _typingStates.push_back(_typingStatesData);
-                _longWordHelper.clear();
+                pushTypingState();
+                wipe(_longWordHelper);
             }
             
             //save current word
@@ -400,18 +442,17 @@ void saveWord() {
             for (i = 0; i < _index; i++) {
                 _typingStatesData.push_back(TypingWord[i]);
             }
-            _typingStates.push_back(_typingStatesData);
+            pushTypingState();
         }
     } else { //save macro words
         _typingStatesData.clear();
         for (i = 0; i < hMacroData.size(); i++) {
             if (i != 0 && i % MAX_BUFF == 0) { //break if overflow
-                _typingStates.push_back(_typingStatesData);
-                _typingStatesData.clear();
+                pushTypingState();
             }
             _typingStatesData.push_back(hMacroData[i]);
         }
-        _typingStates.push_back(_typingStatesData);
+        pushTypingState();
     }
 }
 
@@ -420,7 +461,7 @@ void saveWord(const Uint32& keyCode, const int& count) {
     for (i = 0; i < count; i++) {
         _typingStatesData.push_back(keyCode);
     }
-    _typingStates.push_back(_typingStatesData);
+    pushTypingState();
 }
 
 void saveSpecialChar() {
@@ -428,13 +469,13 @@ void saveSpecialChar() {
     for (i = 0; i < _specialChar.size(); i++) {
         _typingStatesData.push_back(_specialChar[i]);
     }
-    _typingStates.push_back(_typingStatesData);
-    _specialChar.clear();
+    pushTypingState();
+    wipe(_specialChar);
 }
 
 void restoreLastTypingState() {
     if (_typingStates.size() > 0) {
-        _typingStatesData = _typingStates.back();
+        _typingStatesData = std::move(_typingStates.back());
         _typingStates.pop_back();
         if (_typingStatesData.size() > 0){
             if (_typingStatesData[0] == KEY_SPACE) {
@@ -442,7 +483,7 @@ void restoreLastTypingState() {
                 _index = 0;
             } else if (std::find(_charKeyCode.begin(), _charKeyCode.end(), (Uint16)_typingStatesData[0]) != _charKeyCode.end()) {
                 _index = 0;
-                _specialChar = _typingStatesData;
+                _specialChar.swap(_typingStatesData); //_specialChar is empty here
                 checkSpelling();
             } else {
                 for (i = 0; i < _typingStatesData.size(); i++) {
@@ -451,6 +492,7 @@ void restoreLastTypingState() {
                 _index = (Byte)_typingStatesData.size();
             }
         }
+        wipe(_typingStatesData);
     }
 }
 
@@ -462,7 +504,33 @@ void startNewSession() {
     _stateIndex = 0;
     _hasHandledMacro = false;
     _hasHandleQuickConsonant = false;
-    _longWordHelper.clear();
+    wipe(_longWordHelper);
+    if (!_keepHistory) { //the word is not kept, so do not leave it in the buffers
+        wipe(TypingWord, MAX_BUFF);
+        wipe(KeyStates, MAX_BUFF);
+    }
+}
+
+void vResetContext() {
+    startNewSession();
+    wipe(TypingWord, MAX_BUFF);
+    wipe(KeyStates, MAX_BUFF);
+    wipeTypingStates();
+    wipe(_specialChar);
+    _spaceCount = 0;
+    wipe(hMacroKey);
+    wipe(hData, MAX_BUFF);
+    _upperCaseStatus = 0;
+    _willTempOffEngine = false;
+    vCheckSpelling = _useSpellCheckingBefore; //Ctrl turns spell checking off for one word only
+}
+
+void vSetKeepHistory(const bool& keep) {
+    if (keep == _keepHistory)
+        return;
+    _keepHistory = keep;
+    if (!keep)
+        wipeTypingStates();
 }
 
 void checkCorrectVowel(vector<vector<Uint16>>& charset, int& i, int& k, const Uint16& markKey) {
@@ -993,7 +1061,7 @@ void reverseLastStandaloneChar(const Uint32& keyCode, const bool& isCaps) {
 }
 
 void checkForStandaloneChar(const Uint16& data, const bool& isCaps, const Uint32& keyWillReverse) {
-    if (CHR(_index - 1) == keyWillReverse && TypingWord[_index - 1] & TONEW_MASK) {
+    if (_index > 0 && CHR(_index - 1) == keyWillReverse && TypingWord[_index - 1] & TONEW_MASK) {
         hCode = vWillProcess;
         hBPC = 1;
         hNCC = 1;
@@ -1235,63 +1303,68 @@ void vTempOffEngine(const bool& off) {
 }
 
 bool checkQuickConsonant() {
-    if (_index <= 1) return false;
-    l = 0;
-    if (_index > 0) {
-        if (vQuickStartConsonant && _quickStartConsonant.find(CHR(0)) != _quickStartConsonant.end()) {
-            hCode = vRestore;
-            hBPC = _index;
-            hNCC = _index + 1;
-            if (_index < MAX_BUFF-1)
-                _index++;
-            //right shift
-            for (i = _index-1; i >= 2; i--) {
-                TypingWord[i] = TypingWord[i-1];
-            }
-            TypingWord[1] = _quickStartConsonant[CHR(0)][1] | ((TypingWord[0] & CAPS_MASK) && (TypingWord[2] & CAPS_MASK) ? CAPS_MASK : 0);
-            TypingWord[0] = _quickStartConsonant[CHR(0)][0] | (TypingWord[0] & CAPS_MASK ? CAPS_MASK : 0);
-            l = 1;;
+    if (_index <= 1 || _index > MAX_BUFF) return false;
+    const int oldLength = _index;
+
+    //the start of a word longer than the buffer is no longer in TypingWord
+    const auto start = _longWordHelper.empty() ? _quickStartConsonant.find(CHR(0)) : _quickStartConsonant.end();
+    const bool expandStart = vQuickStartConsonant && start != _quickStartConsonant.end();
+
+    //judge the end on the word as it will be after the start expansion
+    const Uint16 lastKey = CHR(oldLength - 1);
+    const Uint16 keyBeforeLast = (expandStart && oldLength == 2) ? start->second[1] : CHR(oldLength - 2);
+    const auto end = _quickEndConsonant.find(lastKey);
+    const bool expandEnd = vQuickEndConsonant && !IS_CONSONANT(keyBeforeLast) && end != _quickEndConsonant.end();
+
+    if (!expandStart && !expandEnd) return false;
+
+    //keep the word as typed if the expanded word does not fit
+    const int newLength = oldLength + (expandStart ? 1 : 0) + (expandEnd ? 1 : 0);
+    if (newLength > MAX_BUFF) return false;
+
+    if (expandStart) {
+        const Uint32 first = TypingWord[0];
+        for (int k = oldLength; k >= 2; k--) { //right shift
+            TypingWord[k] = TypingWord[k - 1];
         }
-        if (vQuickEndConsonant &&
-            (_index-2 >= 0 && !IS_CONSONANT(CHR(_index-2))) &&
-            _quickEndConsonant.find(CHR(_index-1)) != _quickEndConsonant.end()) {
-            hCode = vRestore;
-            if (l == 1) {
-                hNCC++;
-            } else {
-                hBPC = 1;
-                hNCC = 2;
-            }
-            if (_index < MAX_BUFF-1)
-                _index++;
-            TypingWord[_index-1] = _quickEndConsonant[CHR(_index-2)][1] | (TypingWord[_index-2] & CAPS_MASK ? CAPS_MASK : 0);
-            TypingWord[_index-2] = _quickEndConsonant[CHR(_index-2)][0] | (TypingWord[_index-2] & CAPS_MASK ? CAPS_MASK : 0);
-            
-            l = 1;
-        }
-        if (l == 1) {
-            _hasHandleQuickConsonant = true;
-            for (i = _index - 1; i >= 0; i--) {
-                hData[_index - 1 - i] = GET(TypingWord[i]);
-            }
-            return true;
-        }
+        TypingWord[1] = start->second[1] | ((first & CAPS_MASK) && (TypingWord[2] & CAPS_MASK) ? CAPS_MASK : 0);
+        TypingWord[0] = start->second[0] | (first & CAPS_MASK ? CAPS_MASK : 0);
+        _index++;
     }
-    return false;
+    if (expandEnd) {
+        const Uint32 caps = TypingWord[_index - 1] & CAPS_MASK;
+        TypingWord[_index] = end->second[1] | caps;
+        TypingWord[_index - 1] = end->second[0] | caps;
+        _index++;
+    }
+
+    hCode = vRestore;
+    if (expandStart) { //retype the whole word
+        hBPC = (Byte)oldLength;
+        hNCC = (Byte)_index;
+    } else { //replace the last character by two
+        hBPC = 1;
+        hNCC = 2;
+    }
+    _hasHandleQuickConsonant = true;
+    for (int k = _index - 1; k >= 0; k--) {
+        hData[_index - 1 - k] = GET(TypingWord[k]);
+    }
+    return true;
 }
 /*==========================================================================================================*/
 
 void vEnglishMode(const vKeyEventState& state, const Uint16& data, const bool& isCaps, const bool& otherControlKey) {
     hCode = vDoNothing;
     if (state == vKeyEventState::MouseDown || (otherControlKey && !isCaps)) {
-        hMacroKey.clear();
+        wipe(hMacroKey);
         _willTempOffEngine = false;
     } else if (data == KEY_SPACE) {
         if (!_hasHandledMacro && findMacro(hMacroKey, hMacroData)) {
             hCode = vReplaceMaro;
             hBPC = (Byte)hMacroKey.size();
         }
-        hMacroKey.clear();
+        wipe(hMacroKey);
         _willTempOffEngine = false;
     } else if (data == KEY_DELETE) {
         if (hMacroKey.size() > 0) {
@@ -1302,7 +1375,7 @@ void vEnglishMode(const vKeyEventState& state, const Uint16& data, const bool& i
     } else {
         if (isWordBreak(vKeyEvent::Keyboard, state, data) &&
             std::find(_charKeyCode.begin(), _charKeyCode.end(), data) == _charKeyCode.end()) {
-            hMacroKey.clear();
+            wipe(hMacroKey);
             _willTempOffEngine = false;
         } else {
             if (!_willTempOffEngine)
@@ -1343,8 +1416,8 @@ void vKeyHandleEvent(const vKeyEvent& event,
         
         _isCharKeyCode = state == KeyDown && std::find(_charKeyCode.begin(), _charKeyCode.end(), data) != _charKeyCode.end();
         if (!_isCharKeyCode) { //clear all line cache
-            _specialChar.clear();
-            _typingStates.clear();
+            wipe(_specialChar);
+            wipeTypingStates();
         } else { //check and save current word
             if (_spaceCount > 0) {
                 saveWord(KEY_SPACE, _spaceCount);
@@ -1369,7 +1442,7 @@ void vKeyHandleEvent(const vKeyEvent& event,
             if (_isCharKeyCode) {
                 hMacroKey.push_back(data | (_isCaps ? CAPS_MASK : 0));
             } else {
-                hMacroKey.clear();
+                wipe(hMacroKey);
             }
         }
         
@@ -1402,7 +1475,7 @@ void vKeyHandleEvent(const vKeyEvent& event,
             _spaceCount++;
         }
         if (vUseMacro) {
-            hMacroKey.clear();
+            wipe(hMacroKey);
         }
         if (vUpperCaseFirstChar && _upperCaseStatus == 1) {
             _upperCaseStatus = 2;
@@ -1457,7 +1530,7 @@ void vKeyHandleEvent(const vKeyEvent& event,
             hExt = 2; //delete key
             if (_index == 0) {
                 startNewSession();
-                _specialChar.clear();
+                wipe(_specialChar);
                 restoreLastTypingState();
             } else { //August 23rd continue check grammar
                 checkGrammar(1);

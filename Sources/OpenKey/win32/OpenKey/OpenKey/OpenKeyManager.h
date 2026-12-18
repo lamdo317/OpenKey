@@ -20,9 +20,11 @@ public:
 	static vector<LPCTSTR>& getInputType();
 	static vector<LPCTSTR>& getTableCode();
 
-	static void initEngine();
+	static bool initEngine();
 	static void freeEngine();
 
 
-	static void createDesktopShortcut();
+	// Saves OpenKey.lnk on the user's desktop. S_FALSE when skipped because
+	// OpenKey runs elevated.
+	static HRESULT createDesktopShortcut();
 };
