@@ -45,6 +45,7 @@ static MSLLHOOKSTRUCT* mouseData;
 static vKeyHookState* pData;
 static vector<Uint16> _syncKey;
 static Uint32 _flag = 0, _lastFlag = 0, _privateFlag;
+static Uint8 _heldShift = 0; // physical Shift keys down: 1 left, 2 right
 static bool _flagChanged = false, _isFlagKey;
 static Uint16 _keycode;
 
@@ -149,7 +150,8 @@ bool OpenKeyInit() {
 
 	//get key state
 	_flag = 0;
-	if (GetKeyState(VK_LSHIFT) < 0 || GetKeyState(VK_RSHIFT) < 0) _flag |= MASK_SHIFT;
+	_heldShift = (GetKeyState(VK_LSHIFT) < 0 ? 1 : 0) | (GetKeyState(VK_RSHIFT) < 0 ? 2 : 0);
+	if (_heldShift) _flag |= MASK_SHIFT;
 	if (GetKeyState(VK_LCONTROL) < 0 || GetKeyState(VK_RCONTROL) < 0) _flag |= MASK_CONTROL;
 	if (GetKeyState(VK_LMENU) < 0 || GetKeyState(VK_RMENU) < 0) _flag |= MASK_ALT;
 	if (GetKeyState(VK_LWIN) < 0 || GetKeyState(VK_RWIN) < 0) _flag |= MASK_WIN;
@@ -213,6 +215,37 @@ static bool submitKeys(INPUT* events, UINT count) {
 	startNewSession();
 	return false;
 }
+
+// A Backspace sent while the user holds Shift for a capital arrives as Shift+Backspace,
+// which Firefox's address bar takes as "remove this suggestion" and deletes nothing.
+// Releases the held Shift keys for the deleting part of an edit and presses them again
+// before the new text, so shifted keys typed after it keep their Shift.
+class ShiftReleased {
+public:
+	explicit ShiftReleased(bool needed) : keys(needed ? _heldShift : 0) {
+		ok = keys == 0 || send(false, true);
+	}
+	~ShiftReleased() { restore(); }
+	ShiftReleased(const ShiftReleased&) = delete;
+	ShiftReleased& operator=(const ShiftReleased&) = delete;
+
+	// Best effort: a failure here must not undo an edit that reached the target.
+	void restore() {
+		if (keys) send(true, false);
+		keys = 0;
+	}
+	bool ok;
+
+private:
+	bool send(bool isPress, bool checked) {
+		INPUT events[2]{};
+		UINT count = 0;
+		if (keys & 1) prepareKeyEvent(events[count++], VK_LSHIFT, isPress);
+		if (keys & 2) prepareKeyEvent(events[count++], VK_RSHIFT, isPress);
+		return checked ? submitKeys(events, count) : SendInput(count, events, sizeof(INPUT)) == count;
+	}
+	Uint8 keys;
+};
 
 static bool SendCombineKey(const Uint16& key1, const Uint16& key2, const DWORD& flagKey1=0, const DWORD& flagKey2 = 0) {
 	INPUT chord[4]{};
@@ -389,6 +422,9 @@ static bool handleMacro() {
 	vector<Uint16> lengths;
 	const bool useClipboard = useClipboardTyping() && PrepareClipboardText(true, lengths);
 
+	ShiftReleased shiftReleased(vFixRecommendBrowser || pData->backspaceCount > 0);
+	if (!shiftReleased.ok) return false;
+
 	//fix autocomplete
 	if (vFixRecommendBrowser) {
 		if (!SendEmptyCharacter()) return false;
@@ -401,6 +437,7 @@ static bool handleMacro() {
 			if (!SendBackspace()) return false;
 		}
 	}
+	shiftReleased.restore();
 	//send real data
 	if (useClipboard && OpenKeyHelper::ownsTypingClipboard()) {
 		if (!PasteClipboardText(lengths)) return false;
@@ -426,7 +463,10 @@ static bool SetModifierMask(const Uint16& vkCode) {
 	if (GetKeyState(VK_CAPITAL) == 1) _flag |= MASK_CAPITAL;
 	else _flag &= ~MASK_CAPITAL;
 
-	if (vkCode == VK_LSHIFT || vkCode == VK_RSHIFT) _flag |= MASK_SHIFT;
+	if (vkCode == VK_LSHIFT || vkCode == VK_RSHIFT) {
+		_flag |= MASK_SHIFT;
+		_heldShift |= vkCode == VK_LSHIFT ? 1 : 2;
+	}
 	else if (vkCode == VK_LCONTROL || vkCode == VK_RCONTROL) _flag |= MASK_CONTROL;
 	else if (vkCode == VK_LMENU || vkCode == VK_RMENU) _flag |= MASK_ALT;
 	else if (vkCode == VK_LWIN || vkCode == VK_RWIN) _flag |= MASK_WIN;
@@ -441,7 +481,10 @@ static bool SetModifierMask(const Uint16& vkCode) {
 }
 
 static bool UnsetModifierMask(const Uint16& vkCode) {
-	if (vkCode == VK_LSHIFT || vkCode == VK_RSHIFT) _flag &= ~MASK_SHIFT;
+	if (vkCode == VK_LSHIFT || vkCode == VK_RSHIFT) {
+		_flag &= ~MASK_SHIFT;
+		_heldShift &= vkCode == VK_LSHIFT ? ~1 : ~2;
+	}
 	else if (vkCode == VK_LCONTROL || vkCode == VK_RCONTROL) _flag &= ~MASK_CONTROL;
 	else if (vkCode == VK_LMENU || vkCode == VK_RMENU) _flag &= ~MASK_ALT;
 	else if (vkCode == VK_LWIN || vkCode == VK_RWIN) _flag &= ~MASK_WIN;
@@ -591,6 +634,9 @@ LRESULT CALLBACK keyboardHookProcess(int nCode, WPARAM wParam, LPARAM lParam) {
 			vector<Uint16> lengths;
 			bool useClipboard = clipboardTyping && PrepareClipboardText(false, lengths, restoreCharacter);
 
+			ShiftReleased shiftReleased((vFixRecommendBrowser && pData->extCode != 4) || pData->backspaceCount > 0);
+			if (!shiftReleased.ok) return failedEdit();
+
 			//fix autocomplete
 			if (vFixRecommendBrowser && pData->extCode != 4) {
 				if (vFixChromiumBrowser && 
@@ -610,6 +656,7 @@ LRESULT CALLBACK keyboardHookProcess(int nCode, WPARAM wParam, LPARAM lParam) {
 					if (!SendBackspace()) return failedEdit();
 				}
 			}
+			shiftReleased.restore();
 
 			// Recheck after backspaces, before sending the paste shortcut.
 			useClipboard = useClipboard && OpenKeyHelper::ownsTypingClipboard();

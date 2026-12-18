@@ -781,6 +781,61 @@ static void testPasswordField() {
     focusStyle = 0;
 }
 
+// Replays sentKeys against the given held Shift keys. True when every Backspace went
+// out with no Shift down and the held keys are down again afterwards.
+static bool backspacesSentWithoutShift(bool left, bool right) {
+    bool down[2] = { left, right };
+    size_t backspaces = 0;
+    for (const KEYBDINPUT& key : sentKeys) {
+        const bool up = (key.dwFlags & KEYEVENTF_KEYUP) != 0;
+        if (key.wVk == VK_LSHIFT || key.wVk == VK_RSHIFT)
+            down[key.wVk == VK_RSHIFT] = !up;
+        else if (key.wVk == VK_SHIFT)
+            return false; // which key would come back up is unknown
+        else if (key.wVk == VK_BACK && !up) {
+            if (down[0] || down[1]) return false;
+            ++backspaces;
+        }
+    }
+    return backspaces > 0 && down[0] == left && down[1] == right;
+}
+
+static size_t sentShiftEvents() {
+    return std::count_if(sentKeys.begin(), sentKeys.end(), [](const KEYBDINPUT& key) {
+        return key.wVk == VK_SHIFT || key.wVk == VK_LSHIFT || key.wVk == VK_RSHIFT;
+    });
+}
+
+// Shift held for a capital turns OpenKey's Backspaces into Shift+Backspace, which
+// Firefox's address bar takes as "remove this suggestion": "I R" left "I" and a gap.
+static void testShiftReleasedForBackspace() {
+    const int savedFix = vFixRecommendBrowser;
+    vFixRecommendBrowser = 1; // the narrow-space fix: one extra character, one extra Backspace
+    for (const DWORD shift : { (DWORD)VK_LSHIFT, (DWORD)VK_RSHIFT }) {
+        const bool left = shift == VK_LSHIFT;
+        const std::string name = left ? "left" : "right";
+        prepareVietnameseTyping(1);
+        hookKey(shift, true);
+        pressKey('I');
+        sentKeys.clear();
+        require(pressKey('R') != 0 && sentUnicode(L'\u1EC8') && sentBackspaces() == 2 &&
+            backspacesSentWithoutShift(left, !left),
+            ("held " + name + " Shift is released for the Backspaces of I R and pressed again").c_str());
+        sentKeys.clear();
+        require(pressKey('R') != 0 && sentUnicode(L'I') && sentUnicode(L'R') &&
+            backspacesSentWithoutShift(left, !left),
+            ("held " + name + " Shift is released for the Backspaces of I R R").c_str());
+        hookKey(shift, false);
+    }
+
+    prepareVietnameseTyping(1);
+    pressKey('I');
+    sentKeys.clear();
+    require(pressKey('R') != 0 && sentUnicode(L'\u1EC9') && sentShiftEvents() == 0,
+        "no Shift events without a held Shift");
+    vFixRecommendBrowser = savedFix;
+}
+
 // SEC-08: elevated OpenKey must not act on settings or clipboard data that
 // unelevated processes of the same user can change.
 static void testElevatedMode() {
@@ -1074,6 +1129,7 @@ int main() {
     testMacroCodeTable();
     testForegroundReset();
     testPasswordField();
+    testShiftReleasedForBackspace();
     testDesktopShortcut();
     testInstanceChecks();
     testElevatedMode(); // reloads settings, so it runs last
