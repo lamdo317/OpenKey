@@ -70,6 +70,12 @@
     <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
   </ImportGroup>
   <PropertyGroup Label="UserMacros" />
+  <!-- Both platforms go under one folder per configuration: Release\x86, Release\x64.
+       Intermediate files stay in the ignored Local folder. -->
+  <PropertyGroup>
+    <OutDir>$(ProjectDir)..\$(Configuration)\$(PlatformShortName)\</OutDir>
+    <IntDir>$(ProjectDir)..\Local\OpenKey\$(Platform)\$(Configuration)\</IntDir>
+  </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">
     <LinkIncremental>true</LinkIncremental>
   </PropertyGroup>

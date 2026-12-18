@@ -51,9 +51,7 @@ jobs:
       uses: actions/upload-artifact@v4
       with:
         name: OpenKey
-        path: |
-          ${{env.SOLUTION_FILE_PATH}}/Release/
-          ${{env.SOLUTION_FILE_PATH}}/x64/Release/
+        path: ${{env.SOLUTION_FILE_PATH}}/Release/
 
     outputs:
       subject-name: OpenKey
