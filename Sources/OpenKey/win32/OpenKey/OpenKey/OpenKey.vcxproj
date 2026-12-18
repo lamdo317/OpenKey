@@ -160,10 +160,8 @@
       <UACExecutionLevel>AsInvoker</UACExecutionLevel>
     </Link>
   </ItemDefinitionGroup>
-  <!-- Exploit mitigations, checked on the Release executables. Control Flow
-       Guard is Release only because it cannot be combined with Edit and
-       Continue (/ZI). Debug links incrementally, which leaves the CET flag
-       out of the executable. -->
+  <!-- Exploit mitigations. Control Flow Guard is Release only because it
+       cannot be combined with Edit and Continue (/ZI) in Debug. -->
   <ItemDefinitionGroup>
     <ClCompile>
       <ControlFlowGuard Condition="'$(Configuration)'=='Release'">Guard</ControlFlowGuard>
