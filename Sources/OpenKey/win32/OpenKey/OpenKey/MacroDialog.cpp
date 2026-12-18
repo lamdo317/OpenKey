@@ -242,6 +242,12 @@ void MacroDialog::onImportMacroButton() {
 }
 
 void MacroDialog::onExportMacrobutton() {
+	// SEC-06: the file holds every shortcut and expansion as plain text.
+	if (MessageBoxW(hDlg,
+		L"Tập tin xuất ra không được mã hóa: ai mở được tập tin đều đọc được toàn bộ nội dung gõ tắt. "
+		L"Không nên xuất gõ tắt có chứa mật khẩu hay thông tin bí mật.\n\nTiếp tục xuất?",
+		L"Dữ liệu gõ tắt", MB_OKCANCEL | MB_ICONWARNING | MB_DEFBUTTON2) != IDOK)
+		return;
 	OPENFILENAME ofn;
 	TCHAR szFile[MAX_PATH] = { 'O', 'p', 'e', 'n', 'K', 'e', 'y', 'M', 'a', 'c', 'r', 'o' };
 	ZeroMemory(&ofn, sizeof(ofn));

@@ -138,7 +138,8 @@ STYLE DS_SETFONT | DS_MODALFRAME | DS_FIXEDSYS | DS_CENTER | WS_POPUP | WS_CAPTI
 CAPTION "Thiết lập gõ tắt - OpenKey"
 FONT 8, "MS Shell Dlg", 400, 0, 0x1
 BEGIN
-    CONTROL         "",IDC_LIST_MACRO_DATA,"SysListView32",LVS_REPORT | LVS_SINGLESEL | LVS_ALIGNLEFT | LVS_NOCOLUMNHEADER | WS_BORDER | WS_TABSTOP,7,41,401,186
+    CONTROL         "",IDC_LIST_MACRO_DATA,"SysListView32",LVS_REPORT | LVS_SINGLESEL | LVS_ALIGNLEFT | LVS_NOCOLUMNHEADER | WS_BORDER | WS_TABSTOP,7,41,401,166
+    LTEXT           "Không nên lưu mật khẩu hay thông tin bí mật trong gõ tắt: dữ liệu gõ tắt và tập tin xuất ra đều không được mã hóa.",IDC_STATIC,7,211,401,16,SS_NOPREFIX
     LTEXT           "Từ gõ tắt",IDC_STATIC,7,6,30,8
     LTEXT           "Nội dung đầy đủ",IDC_STATIC,90,6,53,8
     EDITTEXT        IDC_EDIT_MACRO_NAME,7,18,72,14,ES_AUTOHSCROLL
