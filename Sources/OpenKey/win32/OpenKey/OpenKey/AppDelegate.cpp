@@ -249,6 +249,8 @@ void AppDelegate::onToggleUseSmartSwitchKey() {
 }
 
 void AppDelegate::onToggleUseMacro() {
+	if (OpenKeyHelper::refuseWhenElevated(NULL))
+		return;
 	APP_SET_DATA(vUseMacro, vUseMacro ? 0 : 1);
 	if (mainDialog) {
 		mainDialog->fillData();
@@ -256,6 +258,10 @@ void AppDelegate::onToggleUseMacro() {
 }
 
 void AppDelegate::onMacroTable() {
+	// Editing, importing or exporting macros elevated would write the user's
+	// settings and files from an elevated process.
+	if (OpenKeyHelper::refuseWhenElevated(mainDialog ? mainDialog->getHwnd() : NULL))
+		return;
 	if (macroDialog == NULL) {
 		macroDialog = new MacroDialog(hInstance, IDD_DIALOG_MACRO);
 		macroDialog->show();
@@ -265,6 +271,8 @@ void AppDelegate::onMacroTable() {
 }
 
 void AppDelegate::onConvertTool() {
+	if (OpenKeyHelper::refuseWhenElevated(NULL))
+		return;
 	if (convertDialog == NULL) {
 		convertDialog = new ConvertToolDialog(hInstance, IDD_DIALOG_CONVERT_TOOL);
 		convertDialog->show();
@@ -274,6 +282,8 @@ void AppDelegate::onConvertTool() {
 }
 
 void AppDelegate::onQuickConvert() {
+	if (OpenKeyHelper::refuseWhenElevated(NULL))
+		return;
 	if (OpenKeyHelper::quickConvert()) {
 		//alert when complete
 		if (!convertToolDontAlertWhenCompleted) {

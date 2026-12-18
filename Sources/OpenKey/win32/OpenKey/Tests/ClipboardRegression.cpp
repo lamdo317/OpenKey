@@ -17,10 +17,17 @@ static int acceptedInputs = -1;
 static std::wstring startupValue;
 static bool denyRegistry = false;
 static bool copyDuringEdit = false;
-static LSTATUS mockRegSetKeyValue(HKEY, LPCWSTR subKey, LPCWSTR, DWORD type, const void* data, DWORD bytes) {
+static std::map<std::wstring, std::vector<BYTE>> registryValues; // OpenKey settings by value name
+static bool isRunKey(LPCWSTR subKey) {
+    return wcscmp(subKey, L"Software\\Microsoft\\Windows\\CurrentVersion\\Run") == 0;
+}
+static LSTATUS mockRegSetKeyValue(HKEY, LPCWSTR subKey, LPCWSTR name, DWORD type, const void* data, DWORD bytes) {
     if (denyRegistry) return ERROR_ACCESS_DENIED;
-    // Settings writes (APP_SET_DATA, smart switch data) are accepted and ignored.
-    if (wcscmp(subKey, L"Software\\Microsoft\\Windows\\CurrentVersion\\Run") != 0) return ERROR_SUCCESS;
+    if (!isRunKey(subKey)) {
+        const BYTE* begin = static_cast<const BYTE*>(data);
+        registryValues[name].assign(begin, begin + bytes);
+        return ERROR_SUCCESS;
+    }
     if (type != REG_SZ || bytes < sizeof(wchar_t)) std::abort();
     startupValue.assign(static_cast<const wchar_t*>(data), bytes / sizeof(wchar_t) - 1);
     return ERROR_SUCCESS;
@@ -31,15 +38,35 @@ static LSTATUS mockRegDeleteKeyValue(HKEY, LPCWSTR, LPCWSTR) {
     startupValue.clear();
     return ERROR_SUCCESS;
 }
-static LSTATUS mockRegGetValue(HKEY, LPCWSTR, LPCWSTR, DWORD, LPDWORD, PVOID data, LPDWORD bytes) {
+static LSTATUS mockRegGetValue(HKEY, LPCWSTR subKey, LPCWSTR name, DWORD, LPDWORD, PVOID data, LPDWORD bytes) {
     if (denyRegistry) return ERROR_ACCESS_DENIED;
-    if (startupValue.empty()) return ERROR_FILE_NOT_FOUND;
-    DWORD required = (DWORD)(startupValue.size() + 1) * sizeof(wchar_t);
+    std::vector<BYTE> value;
+    if (!isRunKey(subKey)) {
+        const auto it = registryValues.find(name);
+        if (it == registryValues.end()) return ERROR_FILE_NOT_FOUND;
+        value = it->second;
+    } else {
+        if (startupValue.empty()) return ERROR_FILE_NOT_FOUND;
+        const BYTE* begin = reinterpret_cast<const BYTE*>(startupValue.c_str());
+        value.assign(begin, begin + (startupValue.size() + 1) * sizeof(wchar_t));
+    }
+    const DWORD required = (DWORD)value.size();
     if (data && *bytes < required) return ERROR_MORE_DATA;
-    if (data) memcpy(data, startupValue.c_str(), required);
+    if (data) memcpy(data, value.data(), required);
     *bytes = required;
     return ERROR_SUCCESS;
 }
+static int messageBoxes = 0;
+static int WINAPI mockMessageBox(HWND, LPCWSTR, LPCWSTR, UINT) {
+    ++messageBoxes;
+    return IDOK;
+}
+static int shellLaunches = 0;
+static HINSTANCE mockShellExecute(HWND, LPCWSTR, LPCWSTR, LPCWSTR, LPCWSTR, INT) {
+    ++shellLaunches;
+    return reinterpret_cast<HINSTANCE>(33);
+}
+static BOOL mockShellNotifyIcon(DWORD, PNOTIFYICONDATAW) { return TRUE; }
 static UINT failWrite = 0;
 static int failWriteTimes = 1; // writes of failWrite that fail before it clears
 static std::vector<KEYBDINPUT> sentKeys;
@@ -139,6 +166,9 @@ static SHORT mockGetKeyState(int) { return 0; }
 #define SendMessageTimeoutW mockSendMessageTimeout
 #define PostMessageW mockPostMessage
 #define GetKeyState mockGetKeyState
+#define MessageBoxW mockMessageBox
+#define ShellExecuteW mockShellExecute
+#define Shell_NotifyIconW mockShellNotifyIcon
 #include "../OpenKey/OpenKeyHelper.cpp"
 #include "../OpenKey/OpenKey.cpp"
 #include "../OpenKey/SystemTrayHelper.cpp"
@@ -378,8 +408,110 @@ static void testMacroImport() {
     DeleteFileW(file);
 }
 
+static void setRegistryInt(const wchar_t* name, DWORD value) {
+    const BYTE* begin = reinterpret_cast<const BYTE*>(&value);
+    registryValues[name].assign(begin, begin + sizeof(value));
+}
+
+static bool sentPaste() {
+    return std::any_of(sentKeys.begin(), sentKeys.end(), [](const KEYBDINPUT& key) { return key.wVk == VK_INSERT; });
+}
+
+static bool sentUnicode(wchar_t character) {
+    return std::any_of(sentKeys.begin(), sentKeys.end(), [character](const KEYBDINPUT& key) {
+        return (key.dwFlags & KEYEVENTF_UNICODE) && !(key.dwFlags & KEYEVENTF_KEYUP) && key.wScan == character;
+    });
+}
+
+// SEC-08: elevated OpenKey must not act on settings or clipboard data that
+// unelevated processes of the same user can change.
+static void testElevatedMode() {
+    // Stored preferences ask for macros in both languages and clipboard typing.
+    initMacroMap(nullptr, 0);
+    addMacro("okk", "OpenKey");
+    std::vector<Byte> macros;
+    getMacroSaveData(macros);
+    registryValues[L"macroData"] = macros;
+    setRegistryInt(L"vUseMacro", 1);
+    setRegistryInt(L"vUseMacroInEnglishMode", 1);
+    setRegistryInt(L"vSendKeyStepByStep", 0);
+    setRegistryInt(L"vFixRecommendBrowser", 0);
+    setRegistryInt(L"vCodeTable", 0);
+    setRegistryInt(L"vInputType", 0);
+    const auto stored = registryValues;
+
+    elevationState = 1;
+    loadSettings();
+    require(!vUseMacro && vSendKeyStepByStep && !hasMacro("okk") && registryValues == stored,
+        "elevated start ignores stored macros and clipboard typing without changing them");
+
+    // Settings changed in memory afterwards still cannot turn either on.
+    vUseMacro = 1;
+    vUseMacroInEnglishMode = 1;
+    vSendKeyStepByStep = 0;
+    addMacro("okk", "OpenKey");
+    pData = (vKeyHookState*)vKeyInit();
+    // An empty clipboard is one that clipboard typing would normally write to.
+    {
+        const Clipboard clipboard(nid.hWnd);
+        mockEmptyClipboard();
+    }
+    const DWORD sequence = clipboardSequence;
+    vLanguage = 0;
+    require(typeMacroTrigger() == 0 && sentKeys.empty(), "elevated English mode passes the macro trigger through");
+    vLanguage = 1;
+    startNewSession();
+    require(typeMacroTrigger() == 0 && sentKeys.empty(), "elevated Vietnamese mode passes the macro trigger through");
+    startNewSession();
+    pressKey('A');
+    sentKeys.clear();
+    require(pressKey('S') != 0 && sentUnicode(L'\u00e1') && !sentPaste() && clipboardSequence == sequence &&
+        testClipboard.empty(), "elevated Vietnamese typing sends keys directly, not through the clipboard");
+    require(!OpenKeyHelper::setClipboardText(L"typed") && clipboardSequence == sequence && testClipboard.empty(),
+        "elevated OpenKey writes no typing text to the clipboard");
+    seedClipboard(L"ABC");
+    const DWORD seeded = clipboardSequence;
+    require(!OpenKeyHelper::quickConvert() && clipboardSequence == seeded &&
+        clipboardText<wchar_t>(CF_UNICODETEXT) == L"ABC", "elevated Quick Convert leaves the clipboard alone");
+
+    // Menu, hotkey and dialog entry points explain why the feature is off.
+    const int notices = messageBoxes;
+    WndProc(nid.hWnd, WM_QUICK_CONVERT, 0, 0);
+    AppDelegate::getInstance()->onConvertTool();
+    AppDelegate::getInstance()->onMacroTable();
+    AppDelegate::getInstance()->onToggleUseMacro();
+    OpenKeyHelper::openLink(nullptr, L"https://github.com/tuyenvm/OpenKey");
+    require(messageBoxes == notices + 5 && shellLaunches == 0 && clipboardSequence == seeded &&
+        registryValues == stored, "elevated menu, hotkey, dialog and link actions are refused");
+
+    popupMenu = CreatePopupMenu();
+    otherCode = CreatePopupMenu();
+    const UINT restricted[] = {POPUP_USE_MACRO, POPUP_MACRO_TABLE, POPUP_CONVERT_TOOL, POPUP_QUICK_CONVERT};
+    for (UINT command : restricted) AppendMenuW(popupMenu, MF_STRING, command, L"item");
+    AppendMenuW(popupMenu, MF_STRING, POPUP_CONTROL_PANEL, L"item");
+    SystemTrayHelper::updateData();
+    require(std::all_of(std::begin(restricted), std::end(restricted),
+        [](UINT command) { return (GetMenuState(popupMenu, command, MF_BYCOMMAND) & MF_GRAYED) != 0; }) &&
+        !(GetMenuState(popupMenu, POPUP_CONTROL_PANEL, MF_BYCOMMAND) & MF_GRAYED),
+        "elevated tray menu grays macro and conversion items");
+
+    elevationState = 0;
+    SystemTrayHelper::updateData();
+    require(!(GetMenuState(popupMenu, POPUP_MACRO_TABLE, MF_BYCOMMAND) & MF_GRAYED), "normal tray menu enables macro items");
+    DestroyMenu(popupMenu);
+    DestroyMenu(otherCode);
+    popupMenu = otherCode = nullptr;
+    loadSettings();
+    require(vUseMacro == 1 && vUseMacroInEnglishMode == 1 && vSendKeyStepByStep == 0 && hasMacro("okk"),
+        "normal start restores stored macros and clipboard typing");
+    OpenKeyHelper::openLink(nullptr, L"https://github.com/tuyenvm/OpenKey");
+    require(shellLaunches == 1 && messageBoxes == notices + 5, "links open when not elevated");
+}
+
 int main() {
     AppDelegate app;
+    // Decide elevation here so an elevated test shell runs the normal-mode checks too.
+    elevationState = 0;
     nid.hWnd = reinterpret_cast<HWND>(1);
     CF_HTML = 0xC001;
     vSupportMetroApp = 0;
@@ -578,4 +710,5 @@ int main() {
     testMacroImport();
     testKeyboardHook();
     testMacroCodeTable();
+    testElevatedMode(); // reloads settings, so it runs last
 }

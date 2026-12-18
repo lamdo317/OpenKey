@@ -203,6 +203,14 @@ void MainControlDialog::initDialog() {
 
     /*------------end tab 3----------------*/
 
+    // Elevated OpenKey ignores macros, types directly and writes no files.
+    // The controls show the values in use; stored preferences stay unchanged.
+    if (OpenKeyHelper::isElevated()) {
+        for (const HWND control : {checkUseMacro, checkUseMacroInEnglish, checkMacroAutoCaps,
+                GetDlgItem(hTabPage2, IDC_BUTTON_MACRO_TABLE), checkUseClipboard, checkCreateDesktopShortcut})
+            EnableWindow(control, FALSE);
+    }
+
     SendDlgItemMessage(hDlg, IDBUTTON_OK, BM_SETIMAGE, IMAGE_ICON, (LPARAM)LoadIcon(hIns, MAKEINTRESOURCEW(IDI_ICON_OK_BUTTON)));
     SendDlgItemMessage(hDlg, ID_BTN_DEFAULT, BM_SETIMAGE, IMAGE_ICON, (LPARAM)LoadIcon(hIns, MAKEINTRESOURCEW(IDI_ICON_DEFAULT_BUTTON)));
     SendDlgItemMessage(hDlg, IDBUTTON_EXIT, BM_SETIMAGE, IMAGE_ICON, (LPARAM)LoadIcon(hIns, MAKEINTRESOURCEW(IDI_ICON_EXIT_BUTTON)));
@@ -243,7 +251,7 @@ INT_PTR MainControlDialog::eventProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM
             AppDelegate::getInstance()->onRestartAsAdministrator(hDlg);
             break;
         case IDC_BUTTON_GO_SOURCE_CODE:
-            ShellExecute(NULL, _T("open"), _T("https://github.com/tuyenvm/OpenKey"), NULL, NULL, SW_SHOWNORMAL);
+            OpenKeyHelper::openLink(hDlg, L"https://github.com/tuyenvm/OpenKey");
             break;
         default:
             if (HIWORD(wParam) == CBN_SELCHANGE) {
@@ -272,11 +280,11 @@ INT_PTR MainControlDialog::eventProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM
         case NM_RETURN: {
             PNMLINK link = (PNMLINK)lParam;
             if (link->hdr.idFrom == IDC_SYSLINK_HOME_PAGE)
-                ShellExecute(NULL, _T("open"), _T("http://open-key.org"), NULL, NULL, SW_SHOWNORMAL);
+                OpenKeyHelper::openLink(hDlg, L"http://open-key.org");
             else if (link->hdr.idFrom == IDC_SYSLINK_FANPAGE)
-                ShellExecute(NULL, _T("open"), _T("https://www.facebook.com/OpenKeyVN"), NULL, NULL, SW_SHOWNORMAL);
+                OpenKeyHelper::openLink(hDlg, L"https://www.facebook.com/OpenKeyVN");
             else if (link->hdr.idFrom == IDC_SYSLINK_AUTHOR_EMAIL)
-                ShellExecute(NULL, _T("open"), _T("mailto:maivutuyen.91@gmail.com"), NULL, NULL, SW_SHOWNORMAL);
+                OpenKeyHelper::openLink(hDlg, L"mailto:maivutuyen.91@gmail.com");
             break;
         }
         }

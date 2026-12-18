@@ -38,7 +38,13 @@ public:
 
 	static bool isRunOnStartupRegistered();
 	static bool setRunOnStartup(bool enabled);
+	// Elevated OpenKey types directly, ignores macros and refuses clipboard,
+	// file and link actions: unelevated processes of the same user can change
+	// its settings and the clipboard. The result is read once per process.
 	static bool isElevated();
+	// Shows why the feature is off and returns true when elevated.
+	static bool refuseWhenElevated(HWND owner);
+	static void openLink(HWND owner, LPCWSTR url);
 
 	static bool ownsTypingClipboard();
 	static bool setClipboardText(const wstring& text);

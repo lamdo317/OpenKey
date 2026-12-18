@@ -52,6 +52,10 @@ void OpenKeyManager::freeEngine() {
 }
 
 void OpenKeyManager::createDesktopShortcut() {
+	// An elevated write to the user's desktop can be redirected by that user's
+	// unelevated processes.
+	if (OpenKeyHelper::isElevated())
+		return;
 	CoInitialize(NULL);
 	IShellLink* pShellLink = NULL;
 	HRESULT hres;

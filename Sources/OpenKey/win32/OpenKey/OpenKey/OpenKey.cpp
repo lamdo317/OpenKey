@@ -67,7 +67,8 @@ void OpenKeyFree() {
 	if (hSystemEvent) UnhookWinEvent(hSystemEvent);
 }
 
-bool OpenKeyInit() {
+// Reads preferences, macros and per-app settings from the registry.
+static void loadSettings() {
 	APP_GET_DATA(vLanguage, 1);
 	vLanguage &= 1;
 	APP_GET_DATA(vInputType, 0);
@@ -114,6 +115,22 @@ bool OpenKeyInit() {
 		convertToolHotKey = EMPTY_HOTKEY;
 	}
 
+	// Unelevated processes of the same user can change these settings, so
+	// elevated OpenKey ignores macros and types directly. Only the values in
+	// memory change; the next normal start uses the stored preferences.
+	const bool elevated = OpenKeyHelper::isElevated();
+	if (elevated) {
+		vUseMacro = 0;
+		vSendKeyStepByStep = 1;
+	}
+	const auto macroData = elevated ? vector<BYTE>() : OpenKeyHelper::getRegBinary(_T("macroData"));
+	initMacroMap(macroData.data(), static_cast<int>(macroData.size()));
+	const auto data = OpenKeyHelper::getRegBinary(_T("smartSwitchKey"));
+	initSmartSwitchKey(data.data(), static_cast<int>(data.size()));
+}
+
+bool OpenKeyInit() {
+	loadSettings();
 	pData = (vKeyHookState*)vKeyInit();
 
 	//pre-create back key
@@ -140,12 +157,6 @@ bool OpenKeyInit() {
 	if (GetKeyState(VK_NUMLOCK) < 0) _flag |= MASK_NUMLOCK;
 	if (GetKeyState(VK_CAPITAL) == 1) _flag |= MASK_CAPITAL;
 	if (GetKeyState(VK_SCROLL) < 0) _flag |= MASK_SCROLL;
-
-	//init and load macro data
-	const auto macroData = OpenKeyHelper::getRegBinary(_T("macroData"));
-	initMacroMap(macroData.data(), static_cast<int>(macroData.size()));
-	const auto data = OpenKeyHelper::getRegBinary(_T("smartSwitchKey"));
-	initSmartSwitchKey(data.data(), static_cast<int>(data.size()));
 
 	//init hook
 	HINSTANCE hInstance = GetModuleHandle(NULL);
@@ -313,6 +324,13 @@ static bool PrepareClipboardText(bool fromMacro, vector<Uint16>& lengths, Uint16
 	return !text.empty() && OpenKeyHelper::setClipboardText(text);
 }
 
+// Elevated OpenKey never pastes: the clipboard can change between the write
+// and the paste, and an elevated target would receive the new text. Checked
+// here as well as at startup, so no setting can turn clipboard typing on.
+static bool useClipboardTyping() {
+	return !vSendKeyStepByStep && !OpenKeyHelper::isElevated();
+}
+
 static bool PasteClipboardText(const vector<Uint16>& lengths) {
 	if (!SendCombineKey(KEY_LEFT_SHIFT, VK_INSERT, 0, KEYEVENTF_EXTENDEDKEY)) return false;
 	_syncKey.insert(_syncKey.end(), lengths.begin(), lengths.end());
@@ -352,9 +370,12 @@ void switchLanguage() {
 	startNewSession();
 }
 
+// Returns false without sending anything when elevated, so the hook passes
+// the trigger key through instead of typing user macros into an elevated window.
 static bool handleMacro() {
+	if (OpenKeyHelper::isElevated()) return false;
 	vector<Uint16> lengths;
-	const bool useClipboard = !vSendKeyStepByStep && PrepareClipboardText(true, lengths);
+	const bool useClipboard = useClipboardTyping() && PrepareClipboardText(true, lengths);
 
 	//fix autocomplete
 	if (vFixRecommendBrowser) {
@@ -507,7 +528,8 @@ LRESULT CALLBACK keyboardHookProcess(int nCode, WPARAM wParam, LPARAM lParam) {
 
 	//if is in english mode
 	if (vLanguage == 0) {
-		if (vUseMacro && vUseMacroInEnglishMode && (wParam == WM_KEYDOWN || wParam == WM_SYSKEYDOWN)) {
+		if (vUseMacro && vUseMacroInEnglishMode && !OpenKeyHelper::isElevated() &&
+			(wParam == WM_KEYDOWN || wParam == WM_SYSKEYDOWN)) {
 			vEnglishMode(((wParam == WM_KEYDOWN || wParam == WM_SYSKEYDOWN) ? vKeyEventState::KeyDown : vKeyEventState::MouseDown),
 				_keycode,
 				(_flag & MASK_SHIFT) || (_flag & MASK_CAPITAL),
@@ -549,9 +571,10 @@ LRESULT CALLBACK keyboardHookProcess(int nCode, WPARAM wParam, LPARAM lParam) {
 		} else if (pData->code == vWillProcess || pData->code == vRestore || pData->code == vRestoreAndStartNewSession) { //handle result signal
 			const bool restore = pData->code == vRestore || pData->code == vRestoreAndStartNewSession;
 			const Uint32 restoreKey = _keycode | ((_flag & (MASK_CAPITAL | MASK_SHIFT)) ? CAPS_MASK : 0);
-			const Uint16 restoreCharacter = restore && !vSendKeyStepByStep ? keyCodeToCharacter(restoreKey) : 0;
+			const bool clipboardTyping = useClipboardTyping();
+			const Uint16 restoreCharacter = restore && clipboardTyping ? keyCodeToCharacter(restoreKey) : 0;
 			vector<Uint16> lengths;
-			bool useClipboard = !vSendKeyStepByStep && PrepareClipboardText(false, lengths, restoreCharacter);
+			bool useClipboard = clipboardTyping && PrepareClipboardText(false, lengths, restoreCharacter);
 
 			//fix autocomplete
 			if (vFixRecommendBrowser && pData->extCode != 4) {

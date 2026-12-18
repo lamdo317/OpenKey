@@ -163,7 +163,7 @@ bool OpenKeyHelper::setRunOnStartup(bool enabled) {
 	return RegSetKeyValueW(HKEY_CURRENT_USER, runKey, runValue, REG_SZ, command.c_str(), bytes) == ERROR_SUCCESS;
 }
 
-bool OpenKeyHelper::isElevated() {
+static bool queryElevation() {
 	HANDLE token;
 	if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token))
 		return false;
@@ -173,6 +173,30 @@ bool OpenKeyHelper::isElevated() {
 	const BOOL success = GetTokenInformation(token, TokenElevation, &elevation, sizeof(elevation), &bytes);
 	CloseHandle(token);
 	return success && elevation.TokenIsElevated != 0;
+}
+
+// -1 until queried. Elevation cannot change while the process runs, and the
+// keyboard hook checks it on every edit.
+static int elevationState = -1;
+
+bool OpenKeyHelper::isElevated() {
+	if (elevationState < 0)
+		elevationState = queryElevation() ? 1 : 0;
+	return elevationState != 0;
+}
+
+bool OpenKeyHelper::refuseWhenElevated(HWND owner) {
+	if (!isElevated())
+		return false;
+	MessageBoxW(owner, L"Tính năng này bị tắt khi OpenKey chạy với quyền quản trị. "
+		L"Hãy khởi động lại OpenKey bình thường để sử dụng.", L"OpenKey", MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND);
+	return true;
+}
+
+// An elevated ShellExecute would start the browser or mail client elevated.
+void OpenKeyHelper::openLink(HWND owner, LPCWSTR url) {
+	if (!refuseWhenElevated(owner))
+		ShellExecuteW(owner, L"open", url, nullptr, nullptr, SW_SHOWNORMAL);
 }
 
 namespace {
@@ -334,6 +358,7 @@ bool OpenKeyHelper::ownsTypingClipboard() {
 }
 
 bool OpenKeyHelper::setClipboardText(const wstring& text) {
+	if (isElevated()) return false;
 	const Clipboard clipboard(SystemTrayHelper::getWindow());
 	if (!clipboard) return false;
 	SetLastError(ERROR_SUCCESS);
@@ -467,7 +492,7 @@ bool convertClipboardHtml(const string& source, string& output) {
 }
 
 bool OpenKeyHelper::quickConvert() {
-	if (convertToolFromCode > 4 || convertToolToCode > 4)
+	if (isElevated() || convertToolFromCode > 4 || convertToolToCode > 4)
 		return false;
 
 	const HWND window = SystemTrayHelper::getWindow();

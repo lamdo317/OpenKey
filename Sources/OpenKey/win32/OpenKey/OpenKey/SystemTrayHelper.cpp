@@ -335,6 +335,11 @@ void SystemTrayHelper::updateData() {
 		hotKeyString += L"]";
 	}
 	ModifyMenu(popupMenu, POPUP_QUICK_CONVERT, MF_BYCOMMAND | MF_UNCHECKED, POPUP_QUICK_CONVERT, hotKeyString.c_str());
+
+	// Elevated OpenKey ignores macros and leaves the clipboard alone.
+	const UINT state = OpenKeyHelper::isElevated() ? MF_GRAYED : MF_ENABLED;
+	for (const UINT command : {POPUP_USE_MACRO, POPUP_MACRO_TABLE, POPUP_CONVERT_TOOL, POPUP_QUICK_CONVERT})
+		EnableMenuItem(popupMenu, command, MF_BYCOMMAND | state);
 }
 
 bool SystemTrayHelper::createSystemTrayIcon(const HINSTANCE& hIns) {
