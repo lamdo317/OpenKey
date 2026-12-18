@@ -217,6 +217,14 @@ void vKeyHandleEvent(const vKeyEvent& event,
 void startNewSession();
 
 /**
+ * Forget everything typed so far: the current word, the earlier words that
+ * Backspace can bring back, pending spaces and macro keys. Call it when the
+ * input target changes, such as another window coming to the front.
+ * The buffers are zeroed, not only marked empty.
+ */
+void vResetContext();
+
+/**
  * do some task in english mode (use for macro)
  */
 void vEnglishMode(const vKeyEventState& state, const Uint16& data, const bool& isCaps, const bool& otherControlKey);

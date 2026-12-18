@@ -640,18 +640,19 @@ LRESULT CALLBACK mouseHookProcess(int nCode, WPARAM wParam, LPARAM lParam) {
 }
 
 VOID CALLBACK winEventProcCallback(HWINEVENTHOOK hWinEventHook, DWORD dwEvent, HWND hwnd, LONG idObject, LONG idChild, DWORD dwEventThread, DWORD dwmsEventTime) {
+	// SEC-01: Backspace and tone keys in the new window must not edit or retype
+	// words from the previous one, whatever the smart switch settings.
+	_syncKey.clear();
+	vResetContext();
+
 	//smart switch key
 	if (vUseSmartSwitchKey || vRememberCode) {
 		string& exe = OpenKeyHelper::getFrontMostAppExecuteName();
-		if (exe == "UnknownProgram") {
-			_syncKey.clear();
-			startNewSession();
+		if (exe == "UnknownProgram")
 			return;
-		}
 		if (exe.compare("explorer.exe") == 0) //dont apply with windows explorer
 			return;
 		_languageTemp = getAppInputMethodStatus(exe, vLanguage | (vCodeTable << 1));
-		vTempOffEngine(false);
 		if (vUseSmartSwitchKey && (_languageTemp & 0x01) != vLanguage) {
 			if (_languageTemp != -1) {
 				vLanguage = _languageTemp & 1;
@@ -660,7 +661,6 @@ VOID CALLBACK winEventProcCallback(HWINEVENTHOOK hWinEventHook, DWORD dwEvent, H
 				saveSmartSwitchKeyData();
 			}
 		}
-		startNewSession();
 		if (vRememberCode && (_languageTemp >> 1) != vCodeTable) { //for remember table code feature
 			if (_languageTemp >= 0 && (_languageTemp >> 1) <= 4) {
 				AppDelegate::getInstance()->onTableCode(_languageTemp >> 1);

@@ -1,5 +1,5 @@
-// Boundary tests for the shared engine (SEC-11, SEC-12), macro rules (SEC-09) and
-// smart-switch records (HARD-02). Build with AddressSanitizer: reads outside
+// Boundary tests for the shared engine (SEC-11, SEC-12), macro rules (SEC-09),
+// smart-switch records (HARD-02) and context resets (SEC-01). Build with AddressSanitizer: reads outside
 // TypingWord, charData or saved data stop the run with a report.
 #include "../../../engine/Engine.h"
 #include "../../../engine/Macro.h"
@@ -41,6 +41,7 @@ static wchar_t toCharacter(Uint32 data) {
     if (code == KEY_SPACE) return L' ';
     if (code == KEY_LEFT_BRACKET) return L'[';
     if (code == KEY_RIGHT_BRACKET) return L']';
+    if (code == KEY_DOT) return L'.';
     if (code >= L'0' && code <= L'9') return code;
     return L'?';
 }
@@ -104,6 +105,7 @@ static void type(const char* test, const std::string& keys) {
         else if (c == '[') press(test, KEY_LEFT_BRACKET);
         else if (c == ']') press(test, KEY_RIGHT_BRACKET);
         else if (c == '<') press(test, KEY_DELETE);
+        else if (c == '.') press(test, KEY_DOT);
         else if (c >= '0' && c <= '9') press(test, (Uint16)c);
         else if (c >= 'A' && c <= 'Z') press(test, (Uint16)c, true);
         else press(test, (Uint16)(c - 32));
@@ -330,8 +332,65 @@ static void smartSwitchRecords() {
     initSmartSwitchKey(nullptr, 0);
 }
 
+// SEC-01: once the input target changes, Backspace and a tone key must not bring back
+// or edit words typed in the previous target. The new target already shows "ab".
+static void contextResetForgetsEarlierWords() {
+    const struct { const char* before; const char* name; } cases[] = {
+        { "viet", "context reset after a word in progress" },
+        { "viet ", "context reset after a word and a space" },
+        { "viet   ", "context reset after a word and spaces" },
+        { "viet.", "context reset after a word and punctuation" },
+        { "ba viet ", "context reset after two words" },
+        { "viet[", "context reset after a bracket" },
+    };
+    for (const auto& c : cases) {
+        for (int spelling = 0; spelling <= 1; ++spelling) {
+            reset();
+            vCheckSpelling = spelling;
+            vSetCheckSpelling();
+            type(c.name, c.before);
+            vResetContext();
+            screen = L"ab";
+            type(c.name, "<s");
+            expectScreen(c.name, L"as");
+            // the new target composes normally afterwards
+            type(c.name, " vieetj");
+            expectScreen(c.name, L"as vi\u1ec7t");
+        }
+    }
+}
+
+// SEC-01: a shortcut half typed in the previous target must not expand in the new one.
+static void contextResetForgetsMacroKeys() {
+    const char* test = "context reset forgets macro keys";
+    initMacroMap(nullptr, 0);
+    reset();
+    vUseMacro = 1;
+    addMacro("hnm", "h\xc3\xb4m nay"); // no Telex keys, so the shortcut types as is
+    type(test, "hn");
+    vResetContext();
+    type(test, "m");
+    press(test, KEY_SPACE);
+    if (hook->code == vReplaceMaro) fail(test, "Vietnamese mode expanded a shortcut across the reset");
+    type(test, "hnm");
+    press(test, KEY_SPACE);
+    if (hook->code != vReplaceMaro) fail(test, "Vietnamese mode no longer expands macros");
+
+    vLanguage = 0;
+    vUseMacroInEnglishMode = 1;
+    vEnglishMode(KeyDown, KEY_H, false, false);
+    vEnglishMode(KeyDown, KEY_N, false, false);
+    vResetContext();
+    vEnglishMode(KeyDown, KEY_M, false, false);
+    vEnglishMode(KeyDown, KEY_SPACE, false, false);
+    if (hook->code == vReplaceMaro) fail(test, "English mode expanded a shortcut across the reset");
+    initMacroMap(nullptr, 0);
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0); // keep failures printed before a sanitizer abort
+    contextResetForgetsEarlierWords();
+    contextResetForgetsMacroKeys();
     standaloneOnEmptyWord();
     quickConsonantNormalWords();
     quickConsonantNearCapacity();

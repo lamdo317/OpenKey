@@ -486,6 +486,48 @@ static bool sentUnicode(wchar_t character) {
     });
 }
 
+static void prepareVietnameseTyping(int sendKeyStepByStep) {
+    pData = (vKeyHookState*)vKeyInit();
+    startNewSession();
+    vLanguage = 1;
+    vInputType = vTelex;
+    vCodeTable = 0;
+    vCheckSpelling = 1;
+    vSetCheckSpelling();
+    vQuickTelex = 0;
+    vUseMacro = 0;
+    vSendKeyStepByStep = sendKeyStepByStep;
+    vUseSmartSwitchKey = 0;
+    vRememberCode = 0;
+    // An empty clipboard is one that clipboard typing would normally write to.
+    const Clipboard clipboard(nid.hWnd);
+    mockEmptyClipboard();
+}
+
+static void typeKeys(const char* keys) {
+    for (const char* key = keys; *key; ++key)
+        pressKey(*key == ' ' ? VK_SPACE : *key == '<' ? VK_BACK : (DWORD)*key);
+}
+
+// SEC-01: a new foreground window resets the engine whatever the smart switch and
+// remembered code table settings. Backspace and S in the new window must not rebuild
+// and retype a word from the previous one.
+static void testForegroundReset() {
+    prepareVietnameseTyping(1);
+    // In the same window Backspace brings the word back and S edits it.
+    typeKeys("BAN <");
+    sentKeys.clear();
+    require(pressKey('S') != 0 && sentUnicode(L'\u00e1'), "Backspace brings back the previous word in the same window");
+    typeKeys(" ");
+    winEventProcCallback(nullptr, EVENT_SYSTEM_FOREGROUND, reinterpret_cast<HWND>(3), OBJID_WINDOW, CHILDID_SELF, 0, 0);
+    sentKeys.clear();
+    require(pressKey(VK_BACK) == 0 && pressKey('S') == 0 && sentKeys.empty(),
+        "a new foreground window forgets the words typed in the previous one");
+    typeKeys(" BA");
+    sentKeys.clear();
+    require(pressKey('S') != 0 && sentUnicode(L'\u00e1'), "the new window composes normally");
+}
+
 // SEC-08: elevated OpenKey must not act on settings or clipboard data that
 // unelevated processes of the same user can change.
 static void testElevatedMode() {
@@ -774,5 +816,6 @@ int main() {
     testKeyboardHook();
     testMacroLineBreaks();
     testMacroCodeTable();
+    testForegroundReset();
     testElevatedMode(); // reloads settings, so it runs last
 }

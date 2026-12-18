@@ -119,6 +119,27 @@ static bool _useSpellCheckingBefore;
 static bool _hasHandleQuickConsonant;
 static bool _willTempOffEngine = false;
 
+// Zero memory that held typed text. The writes are volatile so that the compiler
+// cannot drop them as dead stores before the memory is reused or freed.
+static void wipe(Uint32* data, const size_t& count) {
+    volatile Uint32* target = data;
+    for (size_t n = 0; n < count; n++)
+        target[n] = 0;
+}
+
+static void wipe(vector<Uint32>& data) {
+    data.resize(data.capacity()); //pop_back leaves old values in the spare capacity
+    wipe(data.data(), data.size());
+    data.clear();
+}
+
+static void wipeTypingStates() {
+    for (vector<Uint32>& state : _typingStates)
+        wipe(state);
+    _typingStates.clear();
+    wipe(_typingStatesData);
+}
+
 //function prototype
 void findAndCalculateVowel(const bool& forGrammar=false);
 void insertMark(const Uint32& markMask, const bool& canModifyFlag=true);
@@ -463,6 +484,21 @@ void startNewSession() {
     _hasHandledMacro = false;
     _hasHandleQuickConsonant = false;
     _longWordHelper.clear();
+}
+
+void vResetContext() {
+    startNewSession();
+    wipe(_longWordHelper);
+    wipe(TypingWord, MAX_BUFF);
+    wipe(KeyStates, MAX_BUFF);
+    wipeTypingStates();
+    wipe(_specialChar);
+    _spaceCount = 0;
+    wipe(hMacroKey);
+    wipe(hData, MAX_BUFF);
+    _upperCaseStatus = 0;
+    _willTempOffEngine = false;
+    vCheckSpelling = _useSpellCheckingBefore; //Ctrl turns spell checking off for one word only
 }
 
 void checkCorrectVowel(vector<vector<Uint16>>& charset, int& i, int& k, const Uint16& markKey) {
