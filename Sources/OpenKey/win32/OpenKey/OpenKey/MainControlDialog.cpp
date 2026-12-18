@@ -278,7 +278,7 @@ INT_PTR MainControlDialog::eventProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM
         case NM_RETURN: {
             PNMLINK link = (PNMLINK)lParam;
             if (link->hdr.idFrom == IDC_SYSLINK_HOME_PAGE)
-                OpenKeyHelper::openLink(hDlg, L"http://open-key.org");
+                OpenKeyHelper::openLink(hDlg, L"https://github.com/tuyenvm/OpenKey");
             else if (link->hdr.idFrom == IDC_SYSLINK_FANPAGE)
                 OpenKeyHelper::openLink(hDlg, L"https://www.facebook.com/OpenKeyVN");
             else if (link->hdr.idFrom == IDC_SYSLINK_AUTHOR_EMAIL)
